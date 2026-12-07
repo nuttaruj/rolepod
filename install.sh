@@ -265,6 +265,27 @@ remove_stale_legacy_skills() {
   fi
 }
 
+# Skills renamed in a release: "<old name>:<text only rolepod's old SKILL.md
+# carries>". An update drops the old folder when that text is in its SKILL.md;
+# a folder without it is not rolepod's, so it is kept and reported.
+RENAMED_SKILLS=(
+  "security-review:The security lens's method"
+)
+
+remove_renamed_skills() {
+  local skills_dir="$1" entry old marker dir
+  [ -d "$skills_dir" ] || return 0
+  for entry in "${RENAMED_SKILLS[@]}"; do
+    old="${entry%%:*}"; marker="${entry#*:}"; dir="$skills_dir/$old"
+    [ -d "$dir" ] || continue
+    if [ -f "$dir/SKILL.md" ] && grep -Fq "$marker" "$dir/SKILL.md"; then
+      do_or_dry "rm -r $dir (renamed rolepod skill)" rm -r "$dir"
+    else
+      warn "Kept $dir: not rolepod's renamed skill (its SKILL.md lacks rolepod's text); remove it by hand if it is a leftover"
+    fi
+  done
+}
+
 # can_prompt: 0 = no TTY (don't prompt), 1 = stdin is a TTY, 2 = /dev/tty usable.
 # Some systems (macOS sandbox / CI runners / curl-piped install) have /dev/tty
 # as a device node but opening fails ("Device not configured"). `[ -r /dev/tty ]`
@@ -1235,6 +1256,7 @@ PY
   # 3. Stale Tier-3 legacy shim skills (pre-Core-10 names) a pre-2.0 install
   #    left in $TARGET/skills/. do_or_dry-aware — safe in dry-run.
   remove_stale_legacy_skills "$TARGET/skills"
+  remove_renamed_skills "$TARGET/skills"
 
   # Plugin install.
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -1698,6 +1720,7 @@ if opencode_selected; then
   fi
 
   step "Copying skills → $OC_TARGET/skills/"
+  remove_renamed_skills "$OC_TARGET/skills"
   do_or_dry "sync rolepod skills into $OC_TARGET/skills/" bash -c "
     mkdir -p '$OC_TARGET/skills'
     for d in '$RENDERED_OC_DIR/skills'/*/; do

@@ -545,8 +545,49 @@ else
   echo "  ✗ opencode upgrade install failed (see $TMP/ocu.log)"; FAIL=$((FAIL+1))
 fi
 
+# ─── renamed skill security-review -> review-security ──────────────────
+# An update removes rolepod's own old folder (ownership marker = its old
+# description) on every filesystem skill target; a folder without the marker
+# is left in place and reported.
+echo ""
+echo "[renamed skill] security-review: rolepod's copy goes, a foreign one stays"
+RN="$TMP/rn"; mkdir -p "$RN/home"
+OLD_SEC='---
+name: security-review
+description: The security lens'"'"'s method — model the threat, walk the diff at the brief'"'"'s depth, report each BLOCKER / MAJOR with an exploit scenario. Use directly only when the user asks for a security audit.
+---
+
+# Security Review
+'
+FOREIGN_SEC='---
+name: security-review
+description: My own team checklist.
+---
+'
+rn_seed() { mkdir -p "$1/skills/security-review"; printf '%s\n' "$2" > "$1/skills/security-review/SKILL.md"; }
+for variant in own foreign; do
+  C="$RN/$variant/claude"; O="$RN/$variant/oc"; mkdir -p "$C" "$O"
+  if [ "$variant" = own ]; then rn_seed "$C" "$OLD_SEC"; rn_seed "$O" "$OLD_SEC"; else rn_seed "$C" "$FOREIGN_SEC"; rn_seed "$O" "$FOREIGN_SEC"; fi
+  ROLEPOD_TARGET="$C" HOME="$RN/home" ./install.sh --target=claude --force > "$RN/$variant-c.log" 2>&1 || true
+  ROLEPOD_OPENCODE_TARGET="$O" HOME="$RN/home" ./install.sh --target=opencode --force > "$RN/$variant-o.log" 2>&1 || true
+done
+rn_ok=1
+for d in "$RN/own/claude" "$RN/own/oc"; do
+  [ ! -e "$d/skills/security-review" ] || { echo "  ✗ rolepod's old security-review survived the update: $d"; rn_ok=0; }
+done
+[ -f "$RN/own/oc/skills/review-security/SKILL.md" ] || { echo "  ✗ review-security not installed (opencode)"; rn_ok=0; }
+if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: rolepod's old security-review removed on claude + opencode"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
+rn_ok=1
+for d in "$RN/foreign/claude" "$RN/foreign/oc"; do
+  /usr/bin/grep -q 'My own team checklist' "$d/skills/security-review/SKILL.md" 2>/dev/null || { echo "  ✗ a foreign security-review was deleted: $d"; rn_ok=0; }
+done
+for l in "$RN/foreign-c.log" "$RN/foreign-o.log"; do
+  /usr/bin/grep -q 'security-review' "$l" || { echo "  ✗ the kept foreign folder was not reported ($l)"; rn_ok=0; }
+done
+if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: a security-review without the rolepod marker is kept and reported"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
+
 # ─── Summary ────────────────────────────────────────────────────────────
 echo ""
-echo "install-parity: $PASS pass / $FAIL fail"
+echo "install-parity:$PASS pass / $FAIL fail"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0
