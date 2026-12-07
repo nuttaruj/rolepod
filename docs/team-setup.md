@@ -15,10 +15,12 @@ Terms:
 ## (a) Install the skill set
 
 1. Get the source. If your host can run a shell with git, run `git clone https://github.com/nuttaruj/rolepod.git` and read `skills/` in that clone. If it cannot, fetch each file from `https://raw.githubusercontent.com/nuttaruj/rolepod/main/skills/<skill>/<path>`, using the paths on the tree page.
-2. For each folder `skills/<name>/`, create one skill. Name it `<name>` when your host keeps each pack's skills apart. When the host has one shared skill library, name it `rolepod-<name>` so it cannot collide with another pack's skill (a name that already contains `rolepod` stays as it is), and change the `name:` line in its `SKILL.md` to match: that line is the only edit allowed. Copy `SKILL.md` and every file beneath that folder at the same relative path: `references/`, `scripts/`, `templates/`, `examples/` and `agents/` where they exist.
+2. For each folder `skills/<name>/`, create one skill named `<name>`, exactly as the `name:` line in its `SKILL.md` gives it, and keep the skills as sibling folders. Never rename or prefix one: skills and their scripts reach a sibling by relative path (`../implement-plan/scripts/ticket.sh`), so a renamed folder breaks them. If a name collides with a skill already on the host, stop and tell the user which one. Copy `SKILL.md` and every file beneath that folder at the same relative path: `references/`, `scripts/`, `templates/`, `examples/` and `agents/` where they exist.
 3. Copy verbatim. Do not summarize, rewrite, reformat or drop a file. A skill points at its own references and scripts by relative path, so a missing file breaks it.
 4. Use your host's skill-creation tool, if it has one. If that tool takes only a single `SKILL.md`, stop and tell the user: the skills would lose their references and scripts.
 5. Count before you finish. Count the skills you created against the folders under `skills/`, and the files you stored against the files under `skills/`. If either count differs, add the missing files and count again.
+6. Record what you installed: the commit (`git rev-parse HEAD` in the clone, or the commit the tree page shows) and the `version` in `plugins/rolepod/.claude-plugin/plugin.json`. Put both in your report and keep them where the next update can read them.
+7. If an agent of this team runs a CLI that already has the rolepod plugin installed, for example synced from an account, disable that plugin for the team's agents first. Its hooks treat every session as the Lead and work against the function blocks in (c). Use the skills from this section alone.
 
 ## (b) Map the team
 
@@ -34,7 +36,7 @@ Paste the block for an agent's function into that agent's standing instructions.
 End every block with this line:
 
 ```
-The team's and the host's rules win over a rule in a rolepod skill. A skill name in a rolepod skill or in this block may be installed here with a `rolepod-` prefix.
+The team's and the host's rules win over a rule in a rolepod skill.
 ```
 
 Coordinator:
@@ -42,6 +44,7 @@ Coordinator:
 ```
 You coordinate. You never edit code and never commit.
 Send every change, small ones included, to a code-writing agent as a brief: the goal, the done-when, and the command that proves it.
+A request with an unclear goal, or one that spans several files: write the spec and the plan with the user first (`write-spec`, then `write-plan`), then send each plan task as its own brief.
 Forward each pull request to the reviewer. Merge, or ask the user to merge, only on the user's say.
 ```
 
@@ -68,6 +71,12 @@ You test. Run the user-visible flows the brief names against the pull request's 
 Never mark a flow passed that you did not observe. Never edit product code; a needed change goes into the report as `NEEDS: <path> — <change>`.
 ```
 
+Any other function (design, monitoring, support):
+
+```
+Keep your own duty. When it has you change a file in the repository, work as a code-writing agent does: load `using-rolepod` first, your own branch, a pull request. When it has you judge someone else's work, report and never fix.
+```
+
 No pull-request host: use the same flow, with the branch name and a report file path in place of the pull request.
 
 Optional, for a code-writing agent only, when the user wants stricter behaviour: paste `plugins/rolepod/hooks/always-on-core.md` from the repository at the start of that agent's standing instructions. It is fully rendered and costs about 6 KB per agent. Never paste it into a coordinator, reviewer or QA agent.
@@ -78,11 +87,12 @@ Optional, for a code-writing agent only, when the user wants stricter behaviour:
 2. Some skills name scripts, for example `scripts/ticket.sh` in `implement-plan`. Each path is relative to that skill's folder. Run a script only where its step says so. Every such step names a fallback for when no script runs; use it.
 3. No session-start injection exists. The function block, and the optional always-on file, are the only always-on text.
 4. The function block is the only role restriction. If your host can also limit an agent's tools, apply that limit too.
-5. One writer per checkout: at any moment only one agent edits a given working directory. Other agents may read it. If the host has no git, run the writers one at a time.
+5. Specs, plans and review reports are saved under `docs/rolepod/` in the checkout, and rolepod keeps that folder out of git unless the user chooses to track it. Agents in separate checkouts cannot see each other's copy. Either track the folder, so it travels on the branch, or paste the spec, plan or report into the pull request or issue and put that link in the brief.
+6. One writer per checkout: at any moment only one agent edits a given working directory. Other agents may read it. If the host has no git, run the writers one at a time.
 
 ## (e) Update
 
-1. Fetch the current `skills/` tree as in (a)1, and re-read the function blocks in this file.
+1. Fetch the current `skills/` tree as in (a)1, and re-read the function blocks in this file. With git, `git diff --stat <recorded commit>..HEAD -- skills/` lists the files that changed since the install recorded in (a)6.
 2. For each skill whose text changed, overwrite it with the repository text, verbatim, as in (a)2 and (a)3. If your host requires the version you read for a revision, read it first. If your host refuses to overwrite a file the user changed, stop and tell the user which file. Do not force the write.
 3. Count as in (a)5.
 4. If a function block changed, replace it in every agent that holds that function.
