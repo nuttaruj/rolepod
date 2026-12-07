@@ -75,7 +75,7 @@ Done when: the receipt is written and the reply sent.
 
 - Touch only the task: no "while I'm here" refactor, no reformatting, no single-use abstraction; adjacent dead code → flag it, delete nothing unasked.
 - A path the task needs that nobody owns → edit it, plus one `Also touched: <path>` line; a path another owner holds → `NEEDS: <path> — <one-line change>`, never an edit.
-- Never commit, push or stash; the Lead integrates.
+- A sub-agent never commits, pushes or stashes; the Lead integrates. A session working its own branch (a peer agent on a team host, a parallel session) is its own Lead: it commits there once the Command passes, never on the base branch.
 - Before you build: a migration, deploy, release or signing step states its rollback first, else BLOCKED.
 - Before you return: a UI change you cannot observe → the receipt says 'not observed'; the QA pass observes it.
 - A new idea → one line in the receipt's Scope check (the Lead building R1 itself → one plan `## Follow-ups` line); never a mid-build redesign.

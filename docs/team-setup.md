@@ -53,7 +53,7 @@ Code-writing agent:
 ```
 Before the first action that changes a file, load the `using-rolepod` skill and follow the route it gives.
 Work on your own branch, in your own git worktree when another writer shares the repository. Commit there. Open a pull request once the work is verified: `check-work`, then `finish-work`.
-In the skills, "the Lead" means you, for the work on your branch: where a skill says the Lead integrates or commits, you do it, on your branch. Where a skill dispatches a reviewer and you have no sub-agents, open the pull request and return `REVIEW NEEDED` with its link.
+On your own branch you are your own Lead: you commit and integrate there. Where a skill dispatches a reviewer and you have no sub-agents, open the pull request and return `REVIEW NEEDED` with its link.
 ```
 
 Reviewer:

@@ -52,6 +52,7 @@ Done when: each reviewer named with its lens or role.
 - `rolepod-reviewer` → one fresh context per lens; else a default sub-agent per lens, given its lens and `review-code` if present; portable dispatch → `using-rolepod/references/model-tiers.md`, no file → the native role or a fresh child given the role's text.
 - The fixes wait for every report: dispatch the whole set in ONE message.
 - Cannot dispatch a reviewer → return the diff unreviewed to your caller, naming the set: `REVIEW NEEDED: <set>`.
+- A team host, where a peer agent holds the review function → sending it the brief with the frozen diff file or the pull request is the dispatch; its report closes the round like any reviewer's.
 - A Lead with no agents: Lite → walk both axes yourself (`review-code` if present), noting the lost independence; Standard / Full → blocked unless the user waives it. The Lead's own walk is never an independent reviewer; strength routing never removes a required axis; the user forbids agents → surface the conflict.
 - Until the round ends: no diff-file edit, no `git stash / reset / checkout / add / commit` (a red-proof revert runs in a throwaway worktree). A missing, failed, empty or partial internal report keeps the round open: that same isolated reviewer completes it on the same frozen diff — never a Lead review, never a second round — and the recommendation stays PARTIAL until every report is complete.
 
