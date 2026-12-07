@@ -214,6 +214,14 @@ curl -fsSL https://raw.githubusercontent.com/nuttaruj/rolepod/main/bootstrap.sh 
 
 **Install all five at once** with `--target=all`. **One repo only, no global config:** add `--scope=project`. Restart the CLI after installing (opencode 2: `opencode service restart`). Full per-CLI matrix and install scopes: [docs/cli-support.md](docs/cli-support.md).
 
+### OpenBot
+
+Skills and roles, no hooks: you get every rolepod skill plus the Builder and Reviewer roles (QA and Scout optional), set up as agents on your host. The always-on rules go into each agent's instructions; hook gates do not run.
+
+If you are an agent setting rolepod up on a host with separate agents, read [docs/team-setup.md](https://github.com/nuttaruj/rolepod/blob/main/docs/team-setup.md) and follow it.
+
+Paste this to your lead agent, with the rolepod GitHub link: `Set up rolepod on this host from the link I am sending: open its README.md, find the OpenBot entry under Install, and follow the link there.`
+
 ## Config
 
 Workflow settings live in `~/.rolepod/config.json`; a project's
@@ -339,6 +347,7 @@ See [docs/EXTENSION-PROTOCOL.md](docs/EXTENSION-PROTOCOL.md) for the full contra
 - [docs/cli-support.md](docs/cli-support.md) — per-CLI capabilities, install scopes, runtime status
 - [docs/skills.md](docs/skills.md) · [docs/agents.md](docs/agents.md) · [docs/hooks.md](docs/hooks.md) — workflow reference
 - [docs/model-tier-policy.md](docs/model-tier-policy.md) — per-agent model assignments
+- [docs/team-setup.md](docs/team-setup.md) — setting rolepod up on a host with separate agents: skills, always-on rules, roles, dispatch
 
 ---
 
