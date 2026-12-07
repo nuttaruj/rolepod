@@ -216,7 +216,7 @@ curl -fsSL https://raw.githubusercontent.com/nuttaruj/rolepod/main/bootstrap.sh 
 
 ### OpenBot
 
-Skills and roles, no hooks: you get every rolepod skill plus the Builder and Reviewer roles (QA and Scout optional), set up as agents on your host. The always-on rules go into each agent's instructions; hook gates do not run.
+Every rolepod skill, fitted to the team you already have: code-writing agents work on a branch and open a pull request. No hooks run.
 
 If you are an agent setting rolepod up on a host with separate agents, read [docs/team-setup.md](https://github.com/nuttaruj/rolepod/blob/main/docs/team-setup.md) and follow it.
 
