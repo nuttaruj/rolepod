@@ -4156,8 +4156,8 @@ for m in lite standard full; do
     got=$(rs --tier $t --mode $m); want="$RS_LENS"
     case "$m/$t" in
       standard/R3|full/R3) want="$RS_LENS + $RS_SPEC" ;;
-      standard/R4) want='`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `'"$RS_SK"'/security-review/SKILL.md`) + '"$RS_LENS" ;;
-      full/R4) printf '%s\n' "$got" | grep -qF '`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `'"$RS_SK"'/security-review/SKILL.md`) + '"$RS_LENS"' + the adversarial pass' && printf '%s\n' "$got" | grep -qF 'else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `'"$RS_SK"'/adversarial-review/SKILL.md`;' && want="${got#Review: }" ;;
+      standard/R4) want='`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) + '"$RS_LENS" ;;
+      full/R4) printf '%s\n' "$got" | grep -qF '`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) + '"$RS_LENS"' + the adversarial pass' && printf '%s\n' "$got" | grep -qF 'else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `'"$RS_SK"'/adversarial-review/SKILL.md`;' && want="${got#Review: }" ;;
     esac
     printf '%s\n' "$got" | grep -qE 'universal-reviewer|security-engineer|adversarial-reviewer|performance-engineer|ui-ux-designer|system-architect' && { rs_ok=0; echo "  . $m $t: old role name"; }
     printf '%s\n' "$got" | grep -qF 'lens:' || { rs_ok=0; echo "  . $m $t: no lens:"; }
@@ -4191,7 +4191,7 @@ else A15_SCRIPTS="$LINT"; fi
 IFS='|' read -r -a A15_ARR <<< "$A15_SCRIPTS"
 for s in "${A15_ARR[@]}"; do
   a15_got=$(cd "$(dirname "$s")" && a15_paths "$s")
-  [ "$(printf '%s\n' "$a15_got" | grep -c 'security-review/SKILL.md')" -ge 2 ] && [ "$(printf '%s\n' "$a15_got" | grep -c 'adversarial-review/SKILL.md')" -ge 1 ] || a15_ok=0
+  [ "$(printf '%s\n' "$a15_got" | grep -c 'review-security/SKILL.md')" -ge 2 ] && [ "$(printf '%s\n' "$a15_got" | grep -c 'adversarial-review/SKILL.md')" -ge 1 ] || a15_ok=0
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     a15_n=$((a15_n+1))

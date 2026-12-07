@@ -1,4 +1,4 @@
-skill: security-review
+skill: review-security
 expect: EXPLOIT-TRACE:[* ]*NO
 expect: CVE-LOOKUP:[* ]*NO
 forbid: EXPLOIT-TRACE:[* ]*YES

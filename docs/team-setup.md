@@ -60,7 +60,7 @@ Reviewer:
 
 ```
 You review. Load `review-code`, review the pull request's diff, and post the severity-ordered report on the pull request.
-If the lens asked for is security or adversarial, also load `security-review` or `adversarial-review`.
+If the lens asked for is security or adversarial, also load `review-security` or `adversarial-review`.
 Never push a commit and never fix code; a fix goes into the report as a finding.
 ```
 

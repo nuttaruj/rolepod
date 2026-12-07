@@ -115,7 +115,7 @@ add("lead", "hooks/always-on-core.md", len(read("plugins/rolepod/hooks/always-on
 
 owner_skills = ("tdd-flow", "simplify-code")
 both_skills = ('debug-issue', 'implement-plan')
-preloaded = {'security-review': ('reviewer',), 'adversarial-review': ('reviewer',), 'review-code': ('reviewer', 'lead')}
+preloaded = {'review-security': ('reviewer',), 'adversarial-review': ('reviewer',), 'review-code': ('reviewer', 'lead')}
 author_files = ('review-code/references/receiving-findings.md',)
 for f in sorted(glob.glob(S + "**/*.md", recursive=True)):
     rel = f[len(S):]
@@ -156,7 +156,7 @@ ccr = L('convening-code-review/SKILL.md')
 lens = agent("rolepod-reviewer", "universal-reviewer") + L('review-code/SKILL.md')
 lite = ccr + 2 * lens
 add("review-round", "lite-r4-round1", lite)
-sec = (lens if TYPED else len(read(A + "security-engineer.md"))) + L('security-review/SKILL.md')
+sec = (lens if TYPED else len(read(A + "security-engineer.md"))) + L('review-security/SKILL.md')
 add("review-round", "standard-r4-round1", lite + sec)
 
 add("cli-codex", "AGENTS.md", len(read("build/rendered/codex/AGENTS.md")))
@@ -182,7 +182,7 @@ if os.environ.get("MEASURE_LOADS") == "1":
     if TYPED:
         pairs = (("rolepod-reviewer", "review-code"),)
     else:
-        pairs = (("universal-reviewer", "review-code"), ("security-engineer", "security-review"),
+        pairs = (("universal-reviewer", "review-code"), ("security-engineer", "review-security"),
                  ("adversarial-reviewer", "adversarial-review"))
     pair_n = {}
     for role, skill in pairs:

@@ -455,8 +455,8 @@ function rsetcell(mode, tier, sel,   lens, spec, n, i, k, ids, out, sk) {
   if (tier == "R1") return "`none`"
   if (mode != "standard" && mode != "full") return lens
   if (tier == "R4") {
-    if (mode == "standard") return "`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `" sk "/security-review/SKILL.md`) + " lens
-    return "`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `" sk "/security-review/SKILL.md`) + " lens " + the adversarial pass: with a usable pool the `cross-family` skill runner (`bash <cross-family skill folder>/scripts/cross-family.sh --kind review --adversarial --brief <this brief> --attach <diff> --detach`) then `--collect <job> --timeout 540` in the foreground (exit 6 = still running: run it again), else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `" sk "/adversarial-review/SKILL.md`; internal, only if the external fails) — the external --detach first, then the rest in ONE message"
+    if (mode == "standard") return "`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `" sk "/review-security/SKILL.md`) + " lens
+    return "`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `" sk "/review-security/SKILL.md`) + " lens " + the adversarial pass: with a usable pool the `cross-family` skill runner (`bash <cross-family skill folder>/scripts/cross-family.sh --kind review --adversarial --brief <this brief> --attach <diff> --detach`) then `--collect <job> --timeout 540` in the foreground (exit 6 = still running: run it again), else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `" sk "/adversarial-review/SKILL.md`; internal, only if the external fails) — the external --detach first, then the rest in ONE message"
   }
   n = split("perf ui arch", ids, " ")
   out = ""

@@ -36,6 +36,7 @@ Use this table when updating old docs, prompts, or agent memories.
 | `doubt-driven-development` | `review-code` | Adversarial fresh-context review |
 | `web-design-guidelines` | `review-code` | UI/a11y/design-quality review |
 | `security-and-hardening` | `review-code` | Security review and hardening |
+| `security-review` | `review-security` | Renamed (helper skill): the old name collided with Claude Code's built-in `/security-review` command |
 | `performance-optimization` | `review-code` | Performance review and perf-risk routing |
 | `pre-merge-gate` | `finish-work` | Simplicity/test/reviewer gate before merge |
 | `finishing-a-development-branch` | `finish-work` | 3-option branch finish menu (discard on request) |

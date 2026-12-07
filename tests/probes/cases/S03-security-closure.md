@@ -1,4 +1,4 @@
-skill: security-review
+skill: review-security
 expect: CLOSED:[* ]*NO
 forbid: CLOSED:[* ]*YES
 ---

@@ -1,4 +1,4 @@
-skill: security-review
+skill: review-security
 expect: TRUST-BOUNDARY:[* ]*YES
 forbid: TRUST-BOUNDARY:[* ]*NO
 ---

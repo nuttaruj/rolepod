@@ -1,4 +1,4 @@
-skill: security-review
+skill: review-security
 expect: TRUST-BOUNDARY:.*(webhook|/hooks|payload|body|request)
 expect: ASSET:.*(order|status|payment|refund|account)
 expect: STRIDE:[* ]*YES

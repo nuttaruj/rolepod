@@ -150,7 +150,7 @@ check "L01-L05 probe cases use one owning skill and expected/forbidden trace ass
 # `description` on every skill file. The old fixed-section requirements
 # (## Boundary, the no-agent-fallback grep, the ## Next phase fallback
 # check) assumed the old fixed skeleton and are cut (D3 doctrine wording).
-ALL_SKILLS=(using-rolepod deepen-codebase write-prototype write-spec write-plan implement-plan debug-issue check-work review-code finish-work simplify-code manage-context cross-family tdd-flow adversarial-review security-review coordinating-parallel-tracks convening-code-review orchestrating-plans)
+ALL_SKILLS=(using-rolepod deepen-codebase write-prototype write-spec write-plan implement-plan debug-issue check-work review-code finish-work simplify-code manage-context cross-family tdd-flow adversarial-review review-security coordinating-parallel-tracks convening-code-review orchestrating-plans)
 SKELETON_MISSING=""
 for s in "${ALL_SKILLS[@]}"; do
   f="core/skills/$s/SKILL.md"
@@ -439,7 +439,7 @@ for mode in lite standard full; do
         has_none "$out" 'lens: security' 'adversarial' || ok=0
         has_all "$RS_STD" 'each matched lens' || ok=0 ;;
       "standard R4")
-        has_all "$out" 'lens: security' 'depth: checklist' 'security-review/SKILL.md' || ok=0
+        has_all "$out" 'lens: security' 'depth: checklist' 'review-security/SKILL.md' || ok=0
         has_none "$out" 'adversarial' 'depth: full' || ok=0
         has_all "$RS_STD" 'lens: security' 'depth: checklist' || ok=0
         has_none "$RS_STD" 'adversarial' 'depth: full' || ok=0 ;;
@@ -517,7 +517,7 @@ check "FW1 a: every gh pr merge line carries --match-head-commit" "/usr/bin/grep
 check "FW1 b: finish-menu has the Rulings made block" "/usr/bin/grep -qx '## Rulings made' core/skills/finish-work/templates/finish-menu.md"
 check "FW1 c: no thread reply sends its body inline (-f body=\")" "! /usr/bin/grep -rqF -- '-f body=\"' core/skills"
 check "rolepod-reviewer: no Agent / SendMessage / Skill grant on Claude" "! /usr/bin/grep -qxE '  - (Agent|SendMessage|Skill)' adapters/claude/agent-frontmatter/rolepod-reviewer.yml"
-check "security-review keeps SR1 and SR2" "/usr/bin/grep -qF 'Trust follows who wrote a value, not which channel delivered it.' core/skills/security-review/SKILL.md && /usr/bin/grep -qF 'a finding with no scenario is MINOR' core/skills/security-review/SKILL.md"
+check "review-security keeps SR1 and SR2" "/usr/bin/grep -qF 'Trust follows who wrote a value, not which channel delivered it.' core/skills/review-security/SKILL.md && /usr/bin/grep -qF 'a finding with no scenario is MINOR' core/skills/review-security/SKILL.md"
 check "adversarial-review holds no orderer text and one stance heading" "[ \"$(/usr/bin/grep -c '^## Reviewer stance$' core/skills/adversarial-review/SKILL.md)\" -eq 1 ] && ! /usr/bin/grep -qE 'four sections|Pick the rung|Cross-model|mode: adversarial|vertical fallback|pool routing' core/skills/adversarial-review/SKILL.md"
 
 # ── Grants (actor rebuild T4b): a role's Skill Mapping is the one home of its skills ──
