@@ -611,6 +611,39 @@ for l in "$RN/foreign-c.log" "$RN/foreign-o.log"; do
 done
 if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: a security-review without the rolepod marker is kept and reported"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
 
+# --uninstall uses the same ownership rule on the same two targets
+rn_un() { # <variant> <seed text> [uninstall flag...] — seed both targets, uninstall each; a non-zero exit fails
+  local variant="$1" seed="$2"; shift 2
+  local C="$RN/$variant/claude" O="$RN/$variant/oc"
+  mkdir -p "$C" "$O"; rn_seed "$C" "$seed"; rn_seed "$O" "$seed"
+  ROLEPOD_TARGET="$C" HOME="$RN/home" ./install.sh --target=claude --uninstall --yes "$@" > "$RN/$variant-c.log" 2>&1 || { echo "  ✗ claude uninstall exited non-zero ($variant, $RN/$variant-c.log)"; rn_ok=0; }
+  ROLEPOD_OPENCODE_TARGET="$O" HOME="$RN/home" ./install.sh --target=opencode --uninstall --yes "$@" > "$RN/$variant-o.log" 2>&1 || { echo "  ✗ opencode uninstall exited non-zero ($variant, $RN/$variant-o.log)"; rn_ok=0; }
+}
+rn_ok=1
+rn_un uown "$OLD_SEC"
+for d in "$RN/uown/claude" "$RN/uown/oc"; do
+  [ ! -e "$d/skills/security-review" ] || { echo "  ✗ --uninstall left rolepod's old security-review: $d"; rn_ok=0; }
+done
+if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: --uninstall removes rolepod's old security-review on claude + opencode"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
+rn_ok=1
+rn_un uforeign "$FOREIGN_SEC"
+for d in "$RN/uforeign/claude" "$RN/uforeign/oc"; do
+  /usr/bin/grep -q 'My own team checklist' "$d/skills/security-review/SKILL.md" 2>/dev/null || { echo "  ✗ --uninstall deleted a foreign security-review: $d"; rn_ok=0; }
+done
+for l in "$RN/uforeign-c.log" "$RN/uforeign-o.log"; do
+  /usr/bin/grep -q 'Kept .*security-review' "$l" || { echo "  ✗ --uninstall did not name the kept foreign folder ($l)"; rn_ok=0; }
+done
+if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: --uninstall keeps a foreign security-review and names it"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
+rn_ok=1
+rn_un udry "$OLD_SEC" --dry-run
+for d in "$RN/udry/claude" "$RN/udry/oc"; do
+  /usr/bin/grep -q 'Trust follows who wrote a value' "$d/skills/security-review/SKILL.md" 2>/dev/null || { echo "  ✗ --uninstall --dry-run deleted rolepod's security-review: $d"; rn_ok=0; }
+done
+for l in "$RN/udry-c.log" "$RN/udry-o.log"; do
+  /usr/bin/grep -q 'would: rm -r .*security-review (renamed rolepod skill)' "$l" || { echo "  ✗ --uninstall --dry-run did not preview removing security-review ($l)"; rn_ok=0; }
+done
+if [ "$rn_ok" -eq 1 ]; then echo "  ✓ renamed skill: --uninstall --dry-run deletes nothing"; PASS=$((PASS+1)); else FAIL=$((FAIL+1)); fi
+
 # ─── Summary ────────────────────────────────────────────────────────────
 echo ""
 echo "install-parity: $PASS pass / $FAIL fail"

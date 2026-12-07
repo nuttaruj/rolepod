@@ -814,6 +814,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     fi
     for n in "${HOOK_NAMES[@]}";    do do_or_dry "rm -f $C_TARGET/hooks/$n"    rm -f "$C_TARGET/hooks/$n"; done
     for n in "${SKILL_NAMES[@]}";   do do_or_dry "rm -rf $C_TARGET/skills/$n"  rm -rf "$C_TARGET/skills/$n"; done
+    remove_renamed_skills "$C_TARGET/skills"
     do_or_dry "rm -f $C_TARGET/CHEATSHEET.md"              rm -f "$C_TARGET/CHEATSHEET.md"
     do_or_dry "rm -f $C_TARGET/.claude-plugin/plugin.json" rm -f "$C_TARGET/.claude-plugin/plugin.json"
     # Empty dirs cleanup (rmdir; ignore failure if non-empty)
@@ -1027,6 +1028,7 @@ PY
     # Component removal is name-scoped to what rolepod ships — user-authored
     # skills/agents in the same dirs are untouched.
     for n in "${SKILL_NAMES[@]}"; do do_or_dry "rm -rf $O_TARGET/skills/$n" rm -rf "$O_TARGET/skills/$n"; done
+    remove_renamed_skills "$O_TARGET/skills"
     for n in "${AGENT_NAMES[@]}"; do do_or_dry "rm -f $O_TARGET/agents/$n" rm -f "$O_TARGET/agents/$n"; done
     remove_old_rolepod_agents "$O_TARGET/agents"
     do_or_dry "rm -f $O_TARGET/plugins/rolepod.js" rm -f "$O_TARGET/plugins/rolepod.js"
