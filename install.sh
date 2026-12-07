@@ -269,7 +269,7 @@ remove_stale_legacy_skills() {
 # carries>". An update drops the old folder when that text is in its SKILL.md;
 # a folder without it is not rolepod's, so it is kept and reported.
 RENAMED_SKILLS=(
-  "security-review:The security lens's method"
+  "security-review:Trust follows who wrote a value, not which channel delivered it."
 )
 
 remove_renamed_skills() {
@@ -278,8 +278,8 @@ remove_renamed_skills() {
   for entry in "${RENAMED_SKILLS[@]}"; do
     old="${entry%%:*}"; marker="${entry#*:}"; dir="$skills_dir/$old"
     [ -d "$dir" ] || continue
-    if [ -f "$dir/SKILL.md" ] && grep -Fq "$marker" "$dir/SKILL.md"; then
-      do_or_dry "rm -r $dir (renamed rolepod skill)" rm -r "$dir"
+    if [ ! -L "$dir" ] && [ -f "$dir/SKILL.md" ] && grep -Fq -- "$marker" "$dir/SKILL.md" 2>/dev/null; then
+      do_or_dry "rm -r $dir (renamed rolepod skill)" rm -r -- "$dir"
     else
       warn "Kept $dir: not rolepod's renamed skill (its SKILL.md lacks rolepod's text); remove it by hand if it is a leftover"
     fi
