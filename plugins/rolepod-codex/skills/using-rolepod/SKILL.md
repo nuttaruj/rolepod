@@ -78,7 +78,7 @@ Next step: <concrete action>
 - Eligible spec-as-plan R3 (every condition of the R3 row met) — `Route: R3 (spec-as-plan) → Build → orchestrating-plans`, the inline checklist as the owner's brief; any condition missing, and always R4 → the plan artifact.
 - Other R3 / R4 or a surprising route — the full block; `Next step:` names the owner (or `write-spec` / `write-plan`, which assign owners).
 - Each tier carries its gloss: R1 trivial edit · R2 one file + test · R3 multi-file · R4 high-risk.
-- Owner dispatch, model class or a fleet → `references/model-tiers.md` (mechanics `references/fanout-<cli>.md`); no file → a team host, where a peer agent holds the role: message it the brief, its reply with a report path is the return; else the native role, else a fresh child given the role's text; no child facility → the Lead runs the loop.
+- Owner dispatch, model class or a fleet → `references/model-tiers.md` (mechanics `references/fanout-<cli>.md`); no file → a team host, where a peer agent holds the role: message it the brief, its reply with a report path is the return; independent work that needs no other role may go to a host thread of your own, on a brief complete in itself; else the native role, else a fresh child given the role's text; no child facility → the Lead runs the loop.
 - A repo-wide sweep or the 3rd same-shaped fix in a loop → `references/scope-then-spawn.md`; no file → count the instances, then ONE cheap-class batch with the fixed ones as examples.
 - A sibling plugin or an unconnected official MCP → `references/plugins-and-mcp.md`; no file → prefer the plugin; name the MCP once.
 

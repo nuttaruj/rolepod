@@ -4,9 +4,11 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../../../.." && pwd)
+# Only the source layout (core/skills/using-rolepod/scripts) may fall back to its own hooks/lib; a skills-only copy never climbs out.
+ROOT=""
+case "$HERE" in */core/skills/using-rolepod/scripts) ROOT=$(cd "$HERE/../../../.." && pwd) ;; esac
 READER="$HERE/rolepod_config.py"
-[ -f "$READER" ] || READER="$ROOT/hooks/lib/rolepod_config.py"
+[ -f "$READER" ] || { [ -n "$ROOT" ] && READER="$ROOT/hooks/lib/rolepod_config.py"; }
 
 source_flag=0
 while [ "$#" -gt 0 ]; do
@@ -21,7 +23,7 @@ source=${ROLEPOD_SESSION_SOURCE:-}
 if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   CLI=${ROLEPOD_SESSION_CLI:-}
   SESSION_MODE="$HERE/session-mode.sh"
-  [ -f "$SESSION_MODE" ] || SESSION_MODE="$ROOT/hooks/lib/session-mode.sh"
+  [ -f "$SESSION_MODE" ] || { [ -n "$ROOT" ] && SESSION_MODE="$ROOT/hooks/lib/session-mode.sh"; }
   if [ -f "$SESSION_MODE" ]; then . "$SESSION_MODE" 2>/dev/null || true
   else echo "workflow-mode: session-mode.sh is missing beside this script — the session profile is skipped, config decides (reinstall the using-rolepod skill)" >&2; fi
   # No CLI named: the native session id of Claude Code / Codex finds the profile.

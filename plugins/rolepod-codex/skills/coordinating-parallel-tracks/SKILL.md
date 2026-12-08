@@ -47,6 +47,7 @@ Parallel buys wall-clock, not tokens: dispatch it for speed, never to use more a
 
 Session split — the contract's optional **Session split** section assigns tracks to separate CLI sessions (an API track on one CLI, a UI track on another), each with its kickoff prompt:
 - Each session runs its own Lead: its track's tasks in one worktree, its own track-end review (step 4), and it COMMITS its own slice. The subagent commit ban binds subagents, not session Leads; branch isolation plus the contract's merge order keep the atomicity.
+- A host thread that edits files is a parallel session of the same agent: it works in its own git worktree on its own branch, never in the main checkout — every thread shares one work folder. Only the main thread edits the plan; any other thread writes its own report file only.
 - Disk is the only shared truth: plan and contract are CLI-agnostic files; each session flips only its OWN tasks' checkboxes, so the union merges cleanly. A session that edits another track's tasks, files or checkboxes has broken the contract.
 - One branch or worktree per track whenever slices share filesystem state (generated files, build artifacts, lockfiles); two sessions in one worktree stomp each other.
 - The integration session named in the contract merges (step 5) and runs the final branch review (`orchestrating-plans` step 6). A per-track review never substitutes for it — cross-track drift is what no single track can see.
