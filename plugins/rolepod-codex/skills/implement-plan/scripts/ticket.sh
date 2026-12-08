@@ -1000,10 +1000,15 @@ cmd_start() {
   brief_args=("$n" "$plan_abs")
   [ -z "$contract" ] || brief_args+=("$contract")
   [ -z "$brief_flag" ] || brief_args+=("$brief_flag")
-  if ! brief_out="$(bash "$LINT" --brief "${brief_args[@]}" 2>&1)"; then
+  # stdout is the brief; plan-lint's stderr (a failure message, a missing-helper notice) goes to ours, never into the handoff.
+  local brief_err
+  brief_err="$(mktemp "${TMPDIR:-/tmp}/rolepod-brief.XXXXXX")" || { echo "ticket: start: mktemp failed" >&2; exit 1; }
+  if ! brief_out="$(bash "$LINT" --brief "${brief_args[@]}" 2>"$brief_err")"; then
+    cat "$brief_err" >&2; rm -f "$brief_err"
     printf '%s\n' "$brief_out" >&2
     exit 1
   fi
+  cat "$brief_err" >&2; rm -f "$brief_err"
 
   local plan_slug handoff_dir handoff
   plan_slug="$(plan_slug_of "$plan_abs")"

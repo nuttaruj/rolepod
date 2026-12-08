@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=""
 case "$HERE" in */core/skills/using-rolepod/scripts) ROOT=$(cd "$HERE/../../../.." && pwd) ;; esac
 READER="$HERE/rolepod_config.py"
-[ -f "$READER" ] || { [ -n "$ROOT" ] && READER="$ROOT/hooks/lib/rolepod_config.py"; }
+if [ ! -f "$READER" ] && [ -n "$ROOT" ]; then READER="$ROOT/hooks/lib/rolepod_config.py"; fi
 
 source_flag=0
 while [ "$#" -gt 0 ]; do
@@ -23,7 +23,7 @@ source=${ROLEPOD_SESSION_SOURCE:-}
 if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   CLI=${ROLEPOD_SESSION_CLI:-}
   SESSION_MODE="$HERE/session-mode.sh"
-  [ -f "$SESSION_MODE" ] || { [ -n "$ROOT" ] && SESSION_MODE="$ROOT/hooks/lib/session-mode.sh"; }
+  if [ ! -f "$SESSION_MODE" ] && [ -n "$ROOT" ]; then SESSION_MODE="$ROOT/hooks/lib/session-mode.sh"; fi
   if [ -f "$SESSION_MODE" ]; then . "$SESSION_MODE" 2>/dev/null || true
   else echo "workflow-mode: session-mode.sh is missing beside this script — the session profile is skipped, config decides (reinstall the using-rolepod skill)" >&2; fi
   # No CLI named: the native session id of Claude Code / Codex finds the profile.
@@ -36,8 +36,9 @@ if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   fi
 fi
 if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
-  [ -f "$READER" ] || echo "workflow-mode: rolepod_config.py is missing beside this script — mode falls back to lite (reinstall the using-rolepod skill)" >&2
-  out=$(python3 -I "$READER" mode 2>/dev/null || true)
+  out=""
+  if [ -f "$READER" ]; then out=$(python3 -I "$READER" mode || true)
+  else echo "workflow-mode: rolepod_config.py is missing beside this script — mode falls back to lite (reinstall the using-rolepod skill)" >&2; fi
   mode=$(printf '%s\n' "$out" | awk -F= '$1 == "mode" {print $2}')
   source=$(printf '%s\n' "$out" | awk -F= '$1 == "source" {print $2}')
 fi

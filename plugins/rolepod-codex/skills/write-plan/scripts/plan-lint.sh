@@ -534,7 +534,15 @@ rp_resolve_reader() {
   local here
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   BRIEF_READER="$here/rolepod_config.py"
-  [ -f "$BRIEF_READER" ] || BRIEF_READER="$here/../../../../hooks/lib/rolepod_config.py"
+  # Only the source layout (core/skills/write-plan/scripts) may fall back to its own hooks/lib; a skills-only copy never climbs out.
+  if [ ! -f "$BRIEF_READER" ]; then
+    case "$here" in */core/skills/write-plan/scripts) BRIEF_READER="$here/../../../../hooks/lib/rolepod_config.py" ;; esac
+  fi
+  # One notice per run, whichever path asked (mode, pool line, session mode set in the env).
+  if [ ! -f "$BRIEF_READER" ] && [ -z "${RP_READER_NOTED:-}" ]; then
+    RP_READER_NOTED=1
+    echo "plan-lint: rolepod_config.py is missing beside this script — the config is not read: workflow mode falls back to lite unless the session names one, and the pool is off (reinstall the write-plan skill)" >&2
+  fi
 }
 
 # Workflow mode: env, then the session profile (native session id), then
@@ -548,9 +556,12 @@ rp_resolve_wmode() {
     BRIEF_WMODE=""; BRIEF_WSRC=""
     BRIEF_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     BRIEF_LIB="$BRIEF_HERE"
-    [ -f "$BRIEF_LIB/session-mode.sh" ] || BRIEF_LIB="$BRIEF_HERE/../../../../hooks/lib"
+    if [ ! -f "$BRIEF_LIB/session-mode.sh" ]; then
+      case "$BRIEF_HERE" in */core/skills/write-plan/scripts) BRIEF_LIB="$BRIEF_HERE/../../../../hooks/lib" ;; esac
+    fi
     BRIEF_CLI="${ROLEPOD_SESSION_CLI:-}"
-    . "$BRIEF_LIB/session-mode.sh" 2>/dev/null || true
+    if [ -f "$BRIEF_LIB/session-mode.sh" ]; then . "$BRIEF_LIB/session-mode.sh" 2>/dev/null || true
+    else echo "plan-lint: session-mode.sh is missing beside this script — the session profile is skipped, config decides (reinstall the write-plan skill)" >&2; fi
     if [ -z "$BRIEF_CLI" ] && type rolepod_session_native_profile >/dev/null 2>&1 && rolepod_session_native_profile; then
       BRIEF_CLI="$ROLEPOD_SESSION_CLI"
     fi
@@ -561,8 +572,10 @@ rp_resolve_wmode() {
   fi
   rp_resolve_reader
   if [[ ! "$BRIEF_WMODE" =~ ^(lite|standard|full)$ ]]; then
-    [ -f "$BRIEF_READER" ] || echo "plan-lint: rolepod_config.py is missing beside this script — workflow mode falls back to lite (reinstall the write-plan skill)" >&2
-    BRIEF_CFG="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$BRIEF_ROOT}" python3 -I "$BRIEF_READER" mode 2>/dev/null || true)"
+    BRIEF_CFG=""
+    if [ -f "$BRIEF_READER" ]; then
+      BRIEF_CFG="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$BRIEF_ROOT}" python3 -I "$BRIEF_READER" mode 2>/dev/null || true)"
+    fi
     BRIEF_WMODE="$(printf '%s\n' "$BRIEF_CFG" | awk -F= '$1 == "mode" {print $2}')"
     BRIEF_WSRC="$(printf '%s\n' "$BRIEF_CFG" | awk -F= '$1 == "source" {print $2}')"
   fi
