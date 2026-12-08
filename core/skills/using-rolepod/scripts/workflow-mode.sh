@@ -22,7 +22,8 @@ if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   CLI=${ROLEPOD_SESSION_CLI:-}
   SESSION_MODE="$HERE/session-mode.sh"
   [ -f "$SESSION_MODE" ] || SESSION_MODE="$ROOT/hooks/lib/session-mode.sh"
-  . "$SESSION_MODE" 2>/dev/null || true
+  if [ -f "$SESSION_MODE" ]; then . "$SESSION_MODE" 2>/dev/null || true
+  else echo "workflow-mode: session-mode.sh is missing beside this script — the session profile is skipped, config decides (reinstall the using-rolepod skill)" >&2; fi
   # No CLI named: the native session id of Claude Code / Codex finds the profile.
   if [ -z "$CLI" ] && type rolepod_session_native_profile >/dev/null 2>&1 && rolepod_session_native_profile; then
     CLI=$ROLEPOD_SESSION_CLI
@@ -33,7 +34,8 @@ if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   fi
 fi
 if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
-  out=$(python3 -I "$READER" mode || true)
+  [ -f "$READER" ] || echo "workflow-mode: rolepod_config.py is missing beside this script — mode falls back to lite (reinstall the using-rolepod skill)" >&2
+  out=$(python3 -I "$READER" mode 2>/dev/null || true)
   mode=$(printf '%s\n' "$out" | awk -F= '$1 == "mode" {print $2}')
   source=$(printf '%s\n' "$out" | awk -F= '$1 == "source" {print $2}')
 fi

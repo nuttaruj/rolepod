@@ -1313,6 +1313,8 @@ EOF
       exit 1
     fi
     force_flag="--force"
+  else
+    echo "ticket: finish: docs-mode.sh is missing beside this script — docs/rolepod rescue skipped, worktree removal runs without --force (reinstall the implement-plan skill)" >&2
   fi
 
   # Reviewer reports written only inside the worktree survive its removal:

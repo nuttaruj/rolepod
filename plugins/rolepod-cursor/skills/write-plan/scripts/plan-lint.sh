@@ -561,6 +561,7 @@ rp_resolve_wmode() {
   fi
   rp_resolve_reader
   if [[ ! "$BRIEF_WMODE" =~ ^(lite|standard|full)$ ]]; then
+    [ -f "$BRIEF_READER" ] || echo "plan-lint: rolepod_config.py is missing beside this script — workflow mode falls back to lite (reinstall the write-plan skill)" >&2
     BRIEF_CFG="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$BRIEF_ROOT}" python3 -I "$BRIEF_READER" mode 2>/dev/null || true)"
     BRIEF_WMODE="$(printf '%s\n' "$BRIEF_CFG" | awk -F= '$1 == "mode" {print $2}')"
     BRIEF_WSRC="$(printf '%s\n' "$BRIEF_CFG" | awk -F= '$1 == "source" {print $2}')"
