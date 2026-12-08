@@ -463,7 +463,7 @@ cmp -s "$TMP/dc.expected" "$DC1/.rolepod/config.json" || { echo "  ✗ fresh ins
 [ "$(HOME="$DC1" python3 -I hooks/lib/rolepod_config.py shell | tr '\n' ' ')" = "gates=off nudge=on " ] || { echo "  ✗ rolepod_config.py shell is not gates=off nudge=on"; ok=0; }
 POOLOUT="$(HOME="$DC1" python3 -I hooks/lib/rolepod_config.py pool)"
 printf '%s\n' "$POOLOUT" | /usr/bin/grep -qx 'enabled=off' && printf '%s\n' "$POOLOUT" | /usr/bin/grep -qx 'configured=yes' || { echo "  ✗ rolepod_config.py pool is not enabled=off + configured=yes: $POOLOUT"; ok=0; }
-HOME="$DC1" bash core/skills/cross-family/scripts/cross-family.sh --pool 2>&1 | /usr/bin/grep -qi 'off' || { echo "  ✗ --pool does not report the pool off"; ok=0; }
+HOME="$DC1" bash core/skills/cross-family/scripts/cross-family.sh --pool --lead claude 2>&1 | /usr/bin/grep -qi 'off' || { echo "  ✗ --pool does not report the pool off"; ok=0; }
 # A forced install over a valid modern file (full mode) changes nothing and prints no 'wrote' line.
 printf '{"workflow":{"mode":"full"},"pool":{"cross-family":"on"}}\n' > "$DC1/.rolepod/config.json"
 cp "$DC1/.rolepod/config.json" "$TMP/dc.keep"
@@ -499,10 +499,21 @@ dc_install "$DC1" --uninstall --yes || { echo "  ✗ uninstall failed"; ok=0; }
 dc_install_no_force "$DC1" || { echo "  ✗ normal re-install failed"; ok=0; }
 cmp -s "$TMP/dc.keep" "$DC1/.rolepod/config.json" || { echo "  ✗ create-only init changed edited file after uninstall + install"; ok=0; }
 # redirected install + non-temp HOME writes nothing; temp HOME or no target env writes
-NT_HOME="$REPO_DIR/.test-nontemp-home"; rm -rf "$NT_HOME"; mkdir -p "$NT_HOME"
-HOME="$NT_HOME" ROLEPOD_TARGET="$DC_TARGET" ./install.sh --target=claude --force > "$TMP/dc-nt.log" 2>&1 || { echo "  ✗ non-temp-HOME install failed"; ok=0; }
-[ ! -e "$NT_HOME/.rolepod/config.json" ] || { echo "  ✗ target env + non-temp HOME wrote the config"; ok=0; }
-rm -rf "$NT_HOME"
+# The "non-temp" test is install.sh's own temp-HOME list: a clone under /tmp (or a
+# TMPDIR checkout) is not non-temp, so take the first candidate the list rejects.
+NT_HOME=""
+for nt_base in "$REPO_DIR" /var/tmp "$REPO_DIR/.."; do
+  case "$nt_base" in "${TMPDIR:-/tmp}"*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) continue ;; esac
+  [ -d "$nt_base" ] && [ -w "$nt_base" ] && { NT_HOME="$nt_base/.test-nontemp-home"; break; }
+done
+if [ -n "$NT_HOME" ]; then
+  rm -rf "$NT_HOME"; mkdir -p "$NT_HOME"
+  HOME="$NT_HOME" ROLEPOD_TARGET="$DC_TARGET" ./install.sh --target=claude --force > "$TMP/dc-nt.log" 2>&1 || { echo "  ✗ non-temp-HOME install failed"; ok=0; }
+  [ ! -e "$NT_HOME/.rolepod/config.json" ] || { echo "  ✗ target env + non-temp HOME wrote the config"; ok=0; }
+  rm -rf "$NT_HOME"
+else
+  echo "  ~ non-temp HOME check skipped: no writable directory outside the temp list"
+fi
 DC4="$TMP/dc4"; mkdir -p "$DC4"
 dc_install "$DC4" || ok=0
 [ -f "$DC4/.rolepod/config.json" ] || { echo "  ✗ target env + temp HOME did not write the config"; ok=0; }

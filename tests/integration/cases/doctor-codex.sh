@@ -10,6 +10,9 @@ if [ -z "$PY" ] || ! "$PY" -I -c 'import tomllib' 2>/dev/null; then
 fi
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SCRIPT="$REPO_DIR/scripts/doctor_codex.py"
+if [ ! -f "$SCRIPT" ]; then
+  echo "SKIP: scripts/doctor_codex.py absent (gitignored, not in a fresh clone)"; exit 0
+fi
 fail=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 

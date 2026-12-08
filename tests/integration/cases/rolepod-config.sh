@@ -212,7 +212,7 @@ printf '{"workflow":{"mode":"full"}}' > "$SP_REPO/.rolepod/config.json"
 SP_CACHED=$(printf '%s' "$SP_PAYLOAD" | PATH="$SP_BIN:$PATH" HOME="$SP_HOME" ROLEPOD_SESSION_CLI=cursor bash -c '. "$1/hooks/lib/session-mode.sh"; rolepod_session_profile_load "$(cat)" cursor; printf "%s %s" "$ROLEPOD_SESSION_MODE" "$ROLEPOD_SESSION_SOURCE"' _ "$ROOT")
 SP_COUNT=0; [ -f "$TMP/session-resolver-count" ] && SP_COUNT=$(wc -l < "$TMP/session-resolver-count" | tr -d ' ')
 if [ "$SP_MODE" = lite ] && [ "$SP_CACHED" = "lite project" ] && [ "$SP_COUNT" = 1 ] \
-  && [ "$(stat -f %Lp "$SP_PROFILE" 2>/dev/null || stat -c %a "$SP_PROFILE" 2>/dev/null)" = 600 ] \
+  && [ "$(stat -c %a "$SP_PROFILE" 2>/dev/null || stat -f %Lp "$SP_PROFILE" 2>/dev/null)" = 600 ] \
   && [[ "$SP_OUT" == *"Active Rolepod workflow profile: lite (source: project)"* ]]; then ok "session profile: startup captures one read; same-session config change keeps Lite; private snapshot"; else bad "session profile cache ($SP_MODE / '$SP_CACHED' / reads=$SP_COUNT)"; fi
 SP_BEFORE_HOOKS=$(wc -l < "$TMP/session-python-count" | tr -d ' ')
 SP_HOOK_PAYLOAD=$(printf '{"session_id":"fixed-session","cwd":"%s/nested","tool_name":"Bash","tool_input":{"command":"git push"}}' "$SP_REPO")

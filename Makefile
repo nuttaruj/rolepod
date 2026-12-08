@@ -167,9 +167,9 @@ bench-hooks:
 # installed binaries and diffed against the committed snapshot. Exit 1 on
 # drift, 2 when a binary or snapshot cannot be observed (never green then).
 contract-check:
-	@bash scripts/contract-snapshot.sh --check
+	@if [ -f scripts/contract-snapshot.sh ]; then bash scripts/contract-snapshot.sh --check; else echo "SKIP: scripts/contract-snapshot.sh absent (gitignored)"; fi
 contract-update:
-	@bash scripts/contract-snapshot.sh --update
+	@if [ -f scripts/contract-snapshot.sh ]; then bash scripts/contract-snapshot.sh --update; else echo "SKIP: scripts/contract-snapshot.sh absent (gitignored)"; fi
 
 install:
 	@./install.sh --target=claude --force

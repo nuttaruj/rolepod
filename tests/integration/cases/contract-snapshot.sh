@@ -6,6 +6,9 @@
 set -uo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SCRIPT="$REPO_DIR/scripts/contract-snapshot.sh"
+if [ ! -f "$SCRIPT" ]; then
+  echo "SKIP: scripts/contract-snapshot.sh absent (gitignored, not in a fresh clone)"; exit 0
+fi
 fail=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 

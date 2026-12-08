@@ -18,6 +18,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 HOOKS="$REPO_DIR/hooks"
 fail=0
+# The hooks expand a literal $SHELL head from the environment; a bare env (cron, a container exec) has none.
+: "${SHELL:=/bin/bash}"; export SHELL
 
 # The real repo's edit ledger must not grow while this file runs: fixture paths
 # (src/auth/login.py ...) once landed there and read as high-risk edits at the
@@ -188,7 +190,7 @@ _h=$(printf '%s' "$(cd "$SL_TMP/repo" && git rev-parse --show-toplevel)" | { sha
 [ "$SL_RC" -eq 0 ] && [ -f "$SL_TMP/.rolepod/session-locks/$_h/sl2.lock" ] \
   && echo "  ✓ session-lifecycle survives an undeletable orphan registry and still writes its own lock" \
   || { echo "  ✗ session-lifecycle fail-closed on an undeletable orphan (rc=$SL_RC, lock=$(ls "$SL_TMP/.rolepod/session-locks/$_h" 2>/dev/null | tr '\n' ' '))"; fail=$((fail+1)); }
-chmod 755 "$SL_TMP/.rolepod/session-locks/0000000000000000"
+chmod 755 "$SL_TMP/.rolepod/session-locks/0000000000000000" 2>/dev/null || true   # root sweeps a mode-555 dir, so it is already gone
 [ ! -d "$SL_TMP/.rolepod/session-locks/deadbeefdeadbeef" ] && [ -f "$SL_TMP/.rolepod/session-locks/cafebabecafebabe/fresh.lock" ] && [ -f "$SL_TMP/.rolepod/session-locks/cafebabecafebabe/fresh.files" ] \
   && echo "  ✓ session-lifecycle sweeps a stale lock dir (lock + registry) and keeps a fresh lock with its old registry" \
   || { echo "  ✗ session-lifecycle sweep: stale=$(ls "$SL_TMP/.rolepod/session-locks/deadbeefdeadbeef" 2>&1 | head -1) fresh=$(ls "$SL_TMP/.rolepod/session-locks/cafebabecafebabe" 2>&1 | head -1)"; fail=$((fail+1)); }
@@ -1305,7 +1307,7 @@ GD_T5="$GD_MAIN-t5.jsonl"
 : > "$GD_T5"
 ( cd "$GD_MAIN" && printf 'y\n' > extra.txt && git add -A \
   && GIT_COMMITTER_DATE="2099-01-01T00:00:00" git commit -q --date="2099-01-01T00:00:00" -m "main gains a future-dated commit" )
-( cd "$GD_WT5" && git merge -q --ff-only main )
+( cd "$GD_WT5" && git merge -q --ff-only "$(git -C "$GD_MAIN" branch --show-current)" )   # the repo's own default branch: init.defaultBranch may be master or unset
 ( cd "$GD_WT5" && mkdir -p src && seq 15 | sed 's/^/const x = /' > src/util2.ts && git add -A )
 set_workflow_mode "$GD_MAIN" standard
 # a 2050-dated test edit: after the worktree's own creation, before main's 2099 commit
@@ -2685,7 +2687,9 @@ else
   fail=$((fail+1))
 fi
 
-if section "doctor: prints the effective nudge value and its source"; then
+if [ ! -f "$REPO_DIR/scripts/doctor.sh" ]; then
+  echo "  ~ skipped doctor section: scripts/doctor.sh absent (gitignored, not in a fresh clone)"
+elif section "doctor: prints the effective nudge value and its source"; then
 out=$(HOME="$NUDGE_OFF_HOME" bash "$REPO_DIR/scripts/doctor.sh" 2>&1 || true)
 echo "$out" | grep -q '^  nudge: on (config)$' && echo "  ✓ doctor: Lite config → nudge: on (config)" || { echo "  ✗ doctor nudge line (config)"; fail=$((fail+1)); }
 out=$(HOME="$(mktemp -d)" bash "$REPO_DIR/scripts/doctor.sh" 2>&1 || true)

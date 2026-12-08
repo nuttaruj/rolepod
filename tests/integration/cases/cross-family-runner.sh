@@ -222,7 +222,7 @@ mkdir -p "$FIX/dotfiles"; printf '{"gates":{"mode":"hard"}}\n' > "$FIX/dotfiles/
 rm -f "$HOME/.rolepod/config.json" "$HOME/.rolepod/"config.json.bak-*; ln -s "$FIX/dotfiles/rolepod.json" "$HOME/.rolepod/config.json"
 printf 'mine\n' > "$FIX/dotfiles/rolepod.json.bak-mine"
 for _i in 1 2 3 4 5; do bash "$RUNNER" --setup review="codex agy" --lead claude >/dev/null 2>&1; done
-check "--setup through a symlinked setting: the link stays a link, the target got the pool and keeps its mode (640) and its other keys" "[ -L '$HOME/.rolepod/config.json' ] && grep -q '\"review\": \"codex agy\"' '$FIX/dotfiles/rolepod.json' && grep -q '\"mode\": \"hard\"' '$FIX/dotfiles/rolepod.json' && [ \"\$(stat -f %Lp '$FIX/dotfiles/rolepod.json' 2>/dev/null || stat -c %a '$FIX/dotfiles/rolepod.json')\" = 640 ]"
+check "--setup through a symlinked setting: the link stays a link, the target got the pool and keeps its mode (640) and its other keys" "[ -L '$HOME/.rolepod/config.json' ] && grep -q '\"review\": \"codex agy\"' '$FIX/dotfiles/rolepod.json' && grep -q '\"mode\": \"hard\"' '$FIX/dotfiles/rolepod.json' && [ \"\$(stat -c %a '$FIX/dotfiles/rolepod.json' 2>/dev/null || stat -f %Lp '$FIX/dotfiles/rolepod.json')\" = 640 ]"
 check "a user's own config.json.bak-mine is never pruned" "[ -f '$FIX/dotfiles/rolepod.json.bak-mine' ]"
 check "five --setup runs in a row keep only the newest three backups (unique names)" "[ \"\$(ls '$FIX/dotfiles/' | grep -cE 'rolepod.json.bak-[0-9]{8}T[0-9]{6}-[0-9]+\$')\" = 3 ]"
 rm -f "$HOME/.rolepod/config.json"
@@ -807,26 +807,29 @@ check "detach snapshots the brief + attachment — --collect ok after both sourc
 # --detach: an unreadable brief can never be snapshotted → exit 2, "cannot snapshot", no job dir left behind
 XFAM_JOBS="$REPO/.rolepod/evidence/external/jobs"
 UNREAD="$FIX/unreadable-brief.md"; printf 'unreadable.\n' > "$UNREAD"; chmod 000 "$UNREAD"
-jobs_before=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
-rc=0; err=$(bash "$RUNNER" --kind review --brief "$UNREAD" --lead claude --detach 2>&1 >/dev/null) || rc=$?
-jobs_after=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
-chmod 600 "$UNREAD"; rm -f "$UNREAD"
 if [ "$(id -u)" = "0" ]; then
+  # root reads a mode-000 file, so --detach would start a real job that is never collected and trips the stacked-review guard of every later check
+  chmod 600 "$UNREAD"; rm -f "$UNREAD"
   echo "  · skipped (running as root — permission bits do not block the read): --detach unreadable brief"
 else
+  jobs_before=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
+  rc=0; err=$(bash "$RUNNER" --kind review --brief "$UNREAD" --lead claude --detach 2>&1 >/dev/null) || rc=$?
+  jobs_after=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
+  chmod 600 "$UNREAD"; rm -f "$UNREAD"
   check "--detach with an unreadable brief → exit 2, 'cannot snapshot', no job dir left behind" \
     "[ $rc -eq 2 ] && printf '%s' \"\$err\" | grep -q 'cannot snapshot' && [ \"$jobs_after\" -eq \"$jobs_before\" ]"
 fi
 
 # --detach: an unreadable attachment can never be snapshotted either → same contract
 UNREADA="$FIX/unreadable-attach.patch"; printf 'unreadable.\n' > "$UNREADA"; chmod 000 "$UNREADA"
-jobs_before=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
-rc=0; err=$(bash "$RUNNER" --kind review --brief brief.md --attach "$UNREADA" --lead claude --detach 2>&1 >/dev/null) || rc=$?
-jobs_after=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
-chmod 600 "$UNREADA"; rm -f "$UNREADA"
 if [ "$(id -u)" = "0" ]; then
+  chmod 600 "$UNREADA"; rm -f "$UNREADA"
   echo "  · skipped (running as root — permission bits do not block the read): --detach unreadable attachment"
 else
+  jobs_before=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
+  rc=0; err=$(bash "$RUNNER" --kind review --brief brief.md --attach "$UNREADA" --lead claude --detach 2>&1 >/dev/null) || rc=$?
+  jobs_after=$(ls "$XFAM_JOBS" 2>/dev/null | wc -l | tr -d ' ')
+  chmod 600 "$UNREADA"; rm -f "$UNREADA"
   check "--detach with an unreadable attachment → exit 2, 'cannot snapshot', no job dir left behind" \
     "[ $rc -eq 2 ] && printf '%s' \"\$err\" | grep -q 'cannot snapshot' && [ \"$jobs_after\" -eq \"$jobs_before\" ]"
 fi
