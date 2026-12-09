@@ -60,19 +60,40 @@ run shell - '{not json';                               check "broken project fil
 
 # mode is the shared contract consumed by hook bridges and skill wrappers.
 run mode '{"workflow":{"mode":"full"}}' '{"workflow":{"mode":"lite"}}'
-check "workflow.mode project beats global" "mode=lite${NL}source=project${NL}modern=yes${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=project" 0
+check "workflow.mode project beats global" "mode=lite${NL}source=project${NL}modern=yes${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=project${NL}review-at=local" 0
 run mode '{"workflow":{"mode":"full"}}' -
-check "workflow.mode global profile" "mode=full${NL}source=global${NL}modern=yes${NL}gates=hard${NL}nudge=on${NL}review=full${NL}review-source=global" 0
+check "workflow.mode global profile" "mode=full${NL}source=global${NL}modern=yes${NL}gates=hard${NL}nudge=on${NL}review=full${NL}review-source=global${NL}review-at=local" 0
 run mode '{not json' '{"workflow":{"mode":"lite"}}'
-check "project mode still wins over broken global config" "mode=lite${NL}source=project${NL}modern=yes${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=project" 1
+check "project mode still wins over broken global config" "mode=lite${NL}source=project${NL}modern=yes${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=project${NL}review-at=local" 1
 run mode - -
-check "workflow.mode default profile" "mode=lite${NL}source=default${NL}modern=no${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=default" 0
+check "workflow.mode default profile" "mode=lite${NL}source=default${NL}modern=no${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=default${NL}review-at=local" 0
 OUT=$(ROLEPOD_SESSION_MODE=lite ROLEPOD_SESSION_SOURCE=project bash "$ROOT/core/skills/using-rolepod/scripts/workflow-mode.sh" --source)
 [ "$OUT" = "lite (project)" ] && echo "  ✓ workflow-mode reads the frozen Lite session profile" || { echo "  ✗ workflow-mode frozen profile ($OUT)"; fail=$((fail+1)); }
 run mode '{"workflow":{"mode":"bad"},"review":{"mode":"full"}}' -
-check "invalid workflow.mode falls back to standard" "mode=standard${NL}source=global${NL}modern=yes${NL}gates=soft${NL}nudge=on${NL}review=standard${NL}review-source=global" 1
+check "invalid workflow.mode falls back to standard" "mode=standard${NL}source=global${NL}modern=yes${NL}gates=soft${NL}nudge=on${NL}review=standard${NL}review-source=global${NL}review-at=local" 1
 run mode '{"review":{"mode":"full"},"gates":{"mode":"hard"},"nudge":{"enabled":false}}' -
-check "legacy settings ignored" "mode=lite${NL}source=default${NL}modern=no${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=default" 0
+check "legacy settings ignored" "mode=lite${NL}source=default${NL}modern=no${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=default${NL}review-at=local" 0
+
+# review-at: env > project > global > local; invalid -> one warning + local; shell output unchanged.
+RA() { printf 'mode=%s\nsource=%s\nmodern=yes\ngates=%s\nnudge=on\nreview=standard\nreview-source=%s\nreview-at=%s' "$@"; }
+run mode '{"workflow":{"mode":"lite","review":"pr"}}' -
+check "review-at: global pr" "$(RA lite global off global pr)" 0
+run mode '{"workflow":{"mode":"lite","review":"pr"}}' '{"workflow":{"mode":"lite","review":"local"}}'
+check "review-at: project beats global" "$(RA lite project off project local)" 0
+run mode '{"workflow":{"mode":"lite"}}' '{"workflow":{"mode":"lite","review":"pr"}}'
+check "review-at: project pr" "$(RA lite project off project pr)" 0
+run mode '{"workflow":{"mode":"lite","review":"bad"}}' -
+check "review-at: invalid -> local + one warning" "$(RA lite global off global local)" 1
+run mode '{"workflow":{"mode":"full"}}' '{"workflow":{"review":"pr"}}'
+check "review-at: a project file with only review keeps the global mode" "mode=full${NL}source=global${NL}modern=yes${NL}gates=hard${NL}nudge=on${NL}review=full${NL}review-source=global${NL}review-at=pr" 0
+run shell '{"workflow":{"mode":"lite","review":"pr"}}' -
+check "review-at: shell output unchanged" "$(S off on)" 0
+ROLEPOD_REVIEW_AT=pr run mode '{"workflow":{"mode":"lite"}}' '{"workflow":{"mode":"lite","review":"local"}}'
+check "review-at: env pr beats project local" "$(RA lite project off project pr)" 0
+ROLEPOD_REVIEW_AT=local run mode '{"workflow":{"mode":"lite","review":"pr"}}' -
+check "review-at: env local beats global pr" "$(RA lite global off global local)" 0
+ROLEPOD_REVIEW_AT=bogus run mode - -
+check "review-at: invalid env -> local + one warning" "mode=lite${NL}source=default${NL}modern=no${NL}gates=off${NL}nudge=on${NL}review=standard${NL}review-source=default${NL}review-at=local" 1
 
 POOL='{"version":1,"pool":{"cross-family":"on","reviewer":{"review":"opencode cursor stall=60 agy","consult":"codex claude","critique":"opencode","tier":"R4"},"implement":{"cli":"opencode cursor"}}}'
 run pool - -;                                          check "pool: no file -> off, not configured" "enabled=off${NL}configured=no" 0

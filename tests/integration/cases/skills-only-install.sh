@@ -73,6 +73,8 @@ out=$(bash "$S/write-plan/scripts/plan-lint.sh" plan.md 2>&1); rc=$?
 { [ "$rc" -eq 0 ] && has "$out" 'plan-lint: PASS'; } && ok "plan-lint PASS on a valid plan" || bad "plan-lint on a valid plan: rc=$rc [$out]"
 out=$(bash "$S/write-plan/scripts/plan-lint.sh" --brief 1 plan.md 2>&1); rc=$?
 { [ "$rc" -eq 0 ] && has "$out" '^Workflow mode: standard' && ! has "$out" 'is missing|Traceback|No such file'; } && ok "plan-lint --brief reads the fixture mode (standard)" || bad "plan-lint --brief: rc=$rc [$out]"
+out=$(ROLEPOD_REVIEW_AT=pr bash "$S/write-plan/scripts/plan-lint.sh" --review-set --tier R3 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && has "$out" 'the review is on the pull request' && ! has "$out" 'lens: spec|is missing'; } && ok "plan-lint --review-set reads ROLEPOD_REVIEW_AT through the bundled reader (pr cell)" || bad "plan-lint --review-set pr: rc=$rc [$out]"
 out=$(bash "$S/using-rolepod/scripts/workflow-mode.sh" --source 2>&1); rc=$?
 { [ "$rc" -eq 0 ] && has "$out" '^standard \(' && ! has "$out" 'is missing'; } && ok "workflow-mode reads the fixture mode (standard)" || bad "workflow-mode: rc=$rc [$out]"
 out=$(bash "$S/cross-family/scripts/cross-family.sh" "${LEAD[@]}" --pool-names 2>&1); rc=$?
@@ -95,6 +97,11 @@ n=$(printf '%s\n' "$out" | grep -c 'rolepod_config.py is missing')
 out=$(bash "$D/skills/write-plan/scripts/plan-lint.sh" --review-set --tier R2 --mode standard 2>&1); rc=$?
 n=$(printf '%s\n' "$out" | grep -c 'rolepod_config.py is missing')
 { [ "$rc" -eq 0 ] && [ "$n" -eq 1 ] && has "$out" '^Review: '; } && ok "plan-lint --review-set --mode without its reader says so once" || bad "plan-lint --review-set stripped: rc=$rc [$out]"
+out=$(ROLEPOD_REVIEW_AT=pr bash "$D/skills/write-plan/scripts/plan-lint.sh" --review-set --tier R3 --mode lite 2>&1); rc=$?
+n=$(printf '%s\n' "$out" | grep -c 'rolepod_config.py is missing')
+{ [ "$rc" -eq 0 ] && [ "$n" -eq 1 ] && has "$out" 'lens: spec' && ! has "$out" 'on the pull request'; } && ok "plan-lint --review-set with no reader reads the env as local (the lens cell), one notice" || bad "plan-lint stripped, env pr: rc=$rc [$out]"
+out=$(bash "$D/skills/write-plan/scripts/plan-lint.sh" --review-set --tier R3 --mode lite --review-at pr 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && has "$out" 'on the pull request'; } && ok "plan-lint --review-set --review-at pr needs no reader" || bad "plan-lint stripped, flag pr: rc=$rc [$out]"
 out=$(ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=global bash "$D/skills/write-plan/scripts/plan-lint.sh" --brief 1 plan.md 2>&1); rc=$?
 { [ "$rc" -eq 0 ] && has "$out" 'rolepod_config.py is missing' && has "$out" '^Workflow mode: standard'; } && ok "plan-lint with a session mode in the env still says its reader is missing" || bad "plan-lint stripped, env mode: rc=$rc [$out]"
 out=$(bash "$D/skills/using-rolepod/scripts/workflow-mode.sh" 2>&1); rc=$?

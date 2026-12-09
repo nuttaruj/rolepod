@@ -804,6 +804,15 @@ REVIEWERS=${REVIEWERS:-0}
 STRONG_REVIEWERS=${STRONG_REVIEWERS:-0}
 EV_ROOT="$_pd_root/.rolepod/evidence"
 
+# Where the review happens (workflow.review): `pr` → the review is on the pull request, so no spec /
+# standards lens report is asked for or counted; a security report still is. Resolved once per run
+# through the reader beside this hook; any failure = local (today's behavior).
+REVIEW_AT=local
+if [ -f "$(dirname "$0")/lib/rolepod_config.py" ] && command -v python3 >/dev/null 2>&1; then
+  REVIEW_AT=$(ROLEPOD_PROJECT_ROOT="$_pd_root" python3 -I "$(dirname "$0")/lib/rolepod_config.py" mode 2>/dev/null | awk -F= '$1 == "review-at" {print $2}')
+fi
+[ "$REVIEW_AT" = pr ] || REVIEW_AT=local
+
 # The plan is the readable record of each step; the gate writes to it, never
 # reads from it (spec Desired 10, 2026-09-24). One "phase":"gate" row per
 # judged commit, HEAD BEFORE the commit so `ticket.sh log --sha <sha>`
@@ -868,7 +877,11 @@ REASON+="Evidence ($SINCE_HUMAN): $TEST_EDITS tests, $HIGH_RISK_EDITS risk edits
 # for word; no pool, no external anchor, no model check.
 #
 # risk-no-test / code-no-test reach here with TEST_EDITS==0 AND REVIEWERS==0 in Full.
-REASON+="Fix: write the failing test, or run a lens (spec, standards, security) that writes its report${FIX_TAIL}"
+if [ "$REVIEW_AT" = pr ]; then
+  REASON+="Fix: write the failing test, or run the security lens that writes its report (the review is on the pull request)${FIX_TAIL}"
+else
+  REASON+="Fix: write the failing test, or run a lens (spec, standards, security) that writes its report${FIX_TAIL}"
+fi
 REASON+="Exception: auto-passes once evidence exists SINCE THE LAST COMMIT; worktree review → commit there, a patch carries no evidence."
 
 # Decide: HARD block vs SOFT warn
@@ -894,7 +907,7 @@ fi
 
 AUTO_PASS=0
 if [ "$HARD_BLOCK" -eq 1 ]; then
-  if [ "$TEST_EDITS" -gt 0 ] || [ "$REVIEWERS" -gt 0 ]; then
+  if [ "$TEST_EDITS" -gt 0 ] || { [ "$REVIEW_AT" = pr ] && [ "$STRONG_REVIEWERS" -gt 0 ]; } || { [ "$REVIEW_AT" != pr ] && [ "$REVIEWERS" -gt 0 ]; }; then
     AUTO_PASS=1
   fi
 fi

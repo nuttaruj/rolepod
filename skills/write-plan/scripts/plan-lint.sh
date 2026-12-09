@@ -22,6 +22,8 @@
 #   for the task's mode x tier: R1 none; an R2/R3/R4 task
 #   `none` (its track's track-end review covers it) unless it is its track's only
 #   code task — then its own cell. Round mechanics live in convening-code-review, never here.
+#   Under `workflow.review` = `pr` (reader line review-at=; `--review-set --review-at <local|pr>`
+#   overrides) the cell names the pull request instead: R2 / R3 no lens, R4 the security lens alone.
 #   `--plan-worktree`: the task runs in the plan worktree (branch
 #   <feature>/plan, path .worktrees/<feature>) — Worktree and Bounds
 #   follow from it.
@@ -453,6 +455,10 @@ function rsetcell(mode, tier, sel,   lens, spec, n, i, k, ids, out, sk) {
   lens = "`rolepod-reviewer` `lens: spec` + `rolepod-reviewer` `lens: standards`"
   sk = ENVIRON["RP_SKILLS_DIR"]
   if (tier == "R1") return "`none`"
+  if (ENVIRON["RP_REVIEW_AT"] == "pr") {
+    if (tier != "R4") return "`none` in this session — the review is on the pull request (`workflow.review` = `pr`)"
+    return "`rolepod-reviewer` `lens: security` (depth: " (mode == "full" ? "full" : "checklist") ", model: strong, skill: `" sk "/review-security/SKILL.md`) only, then the review is on the pull request (`workflow.review` = `pr`)"
+  }
   if (mode != "standard" && mode != "full") return lens
   if (tier == "R4") {
     if (mode == "standard") return "`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `" sk "/review-security/SKILL.md`) + " lens
@@ -471,6 +477,7 @@ function rsetcell(mode, tier, sel,   lens, spec, n, i, k, ids, out, sk) {
 # The pool-on external line (one home; --brief and --review-set print it): only for an
 # R2 / R3 / R4 tier, only when the config reader (RP_BRIEF_POOLRD) prints enabled=on; else "".
 function poolline(tier,   pcmd, pl, on) {
+  if (ENVIRON["RP_REVIEW_AT"] == "pr") return ""
   if (ENVIRON["RP_BRIEF_POOLRD"] == "" || (tier != "R2" && tier != "R3" && tier != "R4")) return ""
   on = 0
   pcmd = "python3 -I \"$RP_BRIEF_POOLRD\" pool 2>/dev/null"
@@ -583,12 +590,25 @@ rp_resolve_wmode() {
   case "$BRIEF_WSRC" in project|global|default|uncaptured) ;; *) BRIEF_WSRC=uncaptured ;; esac
 }
 
+# Where the review happens (local | pr): the reader's review-at line, else local. Sets and
+# exports RP_REVIEW_AT for rsetcell / poolline; reads BRIEF_ROOT. A missing reader = local.
+rp_resolve_review_at() {
+  RP_REVIEW_AT=local
+  rp_resolve_reader
+  if [ -f "$BRIEF_READER" ]; then
+    RP_REVIEW_AT="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$BRIEF_ROOT}" python3 -I "$BRIEF_READER" mode 2>/dev/null | awk -F= '$1 == "review-at" {print $2}')"
+  fi
+  case "$RP_REVIEW_AT" in local|pr) ;; *) RP_REVIEW_AT=local ;; esac
+  export RP_REVIEW_AT
+}
+
 if [ "${1:-}" = "--review-set" ]; then
   shift
-  RS_USAGE="usage: plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <lite|standard|full>] [--match <perf,ui,arch>]"
-  RS_TIER=""; RS_MODE=""; RS_MODE_GIVEN=0; RS_MATCH=""
+  RS_USAGE="usage: plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <lite|standard|full>] [--match <perf,ui,arch>] [--review-at <local|pr>]"
+  RS_TIER=""; RS_MODE=""; RS_MODE_GIVEN=0; RS_MATCH=""; RS_REVIEW_AT=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --review-at) [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_REVIEW_AT="$2"; shift 2 ;;
       --tier)  [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_TIER="$2"; shift 2 ;;
       --mode)  [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_MODE="$2"; RS_MODE_GIVEN=1; shift 2 ;;
       --match) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_MATCH="$2"; shift 2 ;;
@@ -596,6 +616,7 @@ if [ "${1:-}" = "--review-set" ]; then
     esac
   done
   case "$RS_TIER" in R1|R2|R3|R4) ;; *) echo "$RS_USAGE" >&2; exit 2 ;; esac
+  case "$RS_REVIEW_AT" in ""|local|pr) ;; *) echo "$RS_USAGE" >&2; exit 2 ;; esac
   if [ -n "$RS_MATCH" ]; then
     case ",$RS_MATCH," in *,,*) echo "$RS_USAGE" >&2; exit 2 ;; esac
     IFS=, read -r -a RS_TOKS <<< "$RS_MATCH"
@@ -619,6 +640,12 @@ if [ "${1:-}" = "--review-set" ]; then
     export ROLEPOD_PROJECT_ROOT
   fi
   export RP_BRIEF_POOLRD
+  if [ -n "$RS_REVIEW_AT" ]; then RP_REVIEW_AT="$RS_REVIEW_AT"; export RP_REVIEW_AT
+  elif [ "$RS_TIER" != R1 ]; then
+    [ -n "${BRIEF_ROOT:-}" ] || BRIEF_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+    rp_resolve_review_at
+  else RP_REVIEW_AT=local; export RP_REVIEW_AT
+  fi
   awk -v mode="$RS_MODE" -v tier="$RS_TIER" -v sel="$RS_MATCH" "$RSET_AWK"'BEGIN { print "Review: " rsetcell(mode, tier, sel); pl = poolline(tier); if (pl != "") print pl }'
   exit $?
 fi
@@ -1320,6 +1347,8 @@ if (planwt == 1) tpath = substr(tbranch, 1, length(tbranch) - 5)
     if (tier == "R1" || onlycode == 1) {
       print rsetcell(wmode, tier, "")
       if (c2 != "") print c2
+    } else if (ENVIRON["RP_REVIEW_AT"] == "pr") {
+      print (tier == "R4" ? "`none` — the track-end security lens covers this task, then the review is on the pull request (`workflow.review` = `pr`)" : rsetcell(wmode, tier, ""))
     } else print "`none` — the track-end review covers this task"
     print "## Bounds"
     if (onmain) print "- Edit only Files allowed, in the main checkout; no backup copies (.bak / .orig). Never commit or push; leave the tree staged. Never `git stash`. One exception: a file the task needs that is in no Files list (not forbidden) - edit it and add an Also touched: line."
@@ -1395,6 +1424,7 @@ EOF
     [ "$BRIEF_CODE" -eq 1 ] && BRIEF_ONLYCODE=1
   fi
   rp_resolve_wmode
+  rp_resolve_review_at
   # Pool on/off for the external lens line: the awk reads it only for an R2 / R3 / R4 brief (RP_BRIEF_POOLRD);
   # any reader error or a missing reader = off; the recursive tier call never reads it.
   RP_BRIEF_POOLRD=""

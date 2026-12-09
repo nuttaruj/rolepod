@@ -4260,6 +4260,17 @@ for m in lite standard full; do
 done
 if [ "$par_ok" = 1 ]; then echo "  ✓ --brief Reviewers line 1 == --review-set cell (lite / standard / full; R4 and only-code R3)"
 else echo "  ✗ --brief / --review-set parity broken"; fail=$((fail+1)); fi
+# The same parity under workflow.review = pr (env), with no pool line under the Reviewers heading.
+parp_ok=1
+for m in lite full; do
+  for pair in "brief-auth.md:R4" "brief-tier-r3.md:R3"; do
+    pf=${pair%%:*}; pt=${pair##*:}
+    b=$(cd "$TMP" && HOME="$HOME_XP" ROLEPOD_REVIEW_AT=pr ROLEPOD_SESSION_MODE=$m ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/$pf" | awk '/^## Reviewers/{getline; print; getline; print; exit}')
+    [ "Review: $(printf '%s\n' "$b" | sed -n '1p')" = "$(rs --tier $pt --mode $m --review-at pr)" ] && ! printf '%s\n' "$b" | grep -q 'Pool on' || { parp_ok=0; echo "  . pr parity $m $pt"; }
+  done
+done
+if [ "$parp_ok" = 1 ]; then echo "  ✓ --brief Reviewers line == the pr --review-set cell under workflow.review = pr, no pool line"
+else echo "  ✗ --brief pr parity broken"; fail=$((fail+1)); fi
 # Usage errors: exit 2, one stderr line, empty stdout.
 us_ok=1
 for args in "" "--tier R5" "--tier R2 --match db" "--tier R2 --match perf," "--tier" "--tier R2 --bogus"; do
@@ -4268,6 +4279,27 @@ for args in "" "--tier R5" "--tier R2 --match db" "--tier R2 --match perf," "--t
 done
 if [ "$us_ok" = 1 ]; then echo "  ✓ --review-set usage errors exit 2 with one stderr line and empty stdout"
 else echo "  ✗ --review-set usage handling wrong"; fail=$((fail+1)); fi
+# workflow.review = pr: R2 / R3 say the review is on the pull request (no lens); R4 keeps the security lens alone, every mode; no pool line.
+RS_PRTAIL='the review is on the pull request (`workflow.review` = `pr`)'
+rp_ok=1
+for m in lite standard full; do
+  [ "$(rs --tier R1 --mode $m --review-at pr)" = 'Review: `none`' ] || { rp_ok=0; echo "  . pr $m R1"; }
+  for t in R2 R3; do
+    [ "$(HOME="$HOME_XP" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier $t --mode $m --review-at pr 2>/dev/null)" = 'Review: `none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr $m $t"; }
+  done
+  d=checklist; [ "$m" = full ] && d=full
+  [ "$(HOME="$HOME_XP" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R4 --mode $m --review-at pr 2>/dev/null)" = 'Review: `rolepod-reviewer` `lens: security` (depth: '"$d"', model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) only, then '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr $m R4"; }
+done
+# the value also comes from the config (global file) and the env, and --review-at local beats both
+RP_HOME="$TMP/home-pr"; mkdir -p "$RP_HOME/.rolepod"; printf '{"workflow":{"mode":"lite","review":"pr"}}\n' > "$RP_HOME/.rolepod/config.json"
+[ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite 2>/dev/null)" = 'Review: `none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr from global config"; }
+[ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite --review-at local 2>/dev/null)" = "Review: $RS_LENS" ] || { rp_ok=0; echo "  . --review-at local over config"; }
+[ "$(HOME="$RP_HOME" ROLEPOD_REVIEW_AT=local ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite 2>/dev/null)" = "Review: $RS_LENS" ] || { rp_ok=0; echo "  . env local over config"; }
+[ "$(HOME="$HOME_NOXP" ROLEPOD_REVIEW_AT=pr ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R2 --mode full 2>/dev/null)" = 'Review: `none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr from env"; }
+rc=0; bash "$LINT" --review-set --tier R2 --review-at bogus >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || { rp_ok=0; echo "  . --review-at bogus rc=$rc"; }
+if [ "$rp_ok" = 1 ]; then echo "  ✓ --review-set under workflow.review = pr: the pull-request cell (R4 keeps the security lens), no pool line; config, env and flag resolve in order"
+else echo "  ✗ --review-set pr cell wrong"; fail=$((fail+1)); fi
 # A brief of a task no longer carries the round or dispatch mechanics.
 if ! grep -rqE 'Foreground only|run_in_background|WAITING' "$LINT"; then
   echo "  ✓ plan-lint.sh holds no foreground / run_in_background / WAITING mechanism text"

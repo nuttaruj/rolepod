@@ -2310,6 +2310,18 @@ check "lens report: a lone -security-engineer.md is not a lens (retired name) �
 nr_reset; nr_put t-security.md 120
 out=$(nr "$NR_EMPTY_T")
 check "A1: a security report modified before the last commit → deny (windowed)" deny "$out"
+# workflow.review = pr (env ROLEPOD_REVIEW_AT): the review is on the pull request, so a spec / standards report clears nothing; a security report still does
+nr_reset; nr_put t-spec.md; nr_put t-standards.md
+out=$(nr "$NR_EMPTY_T")
+check "review local: spec + standards reports clear the full gate → allow" allow "$out"
+out=$(ROLEPOD_REVIEW_AT=pr nr "$NR_EMPTY_T")
+check "review pr: spec + standards reports clear nothing → deny" deny "$out"
+printf '%s' "$out" | grep -qF 'the review is on the pull request' && ! printf '%s' "$out" | grep -qF '(spec, standards, security)' \
+  && echo "  ✓ review pr: the deny asks for a test or the security lens, not spec / standards" \
+  || { echo "  ✗ review pr: deny reason wrong: ${out:0:400}"; fail=$((fail+1)); }
+nr_reset; nr_put t-security.md
+out=$(ROLEPOD_REVIEW_AT=pr nr "$NR_EMPTY_T")
+check "review pr: a security report clears the full gate → allow" allow "$out"
 nr_reset; mkdir -p "$NR_RV"; : > "$NR_RV/t-security.md"
 out=$(nr "$NR_EMPTY_T")
 check "A2: a 0-byte security report → deny" deny "$out"

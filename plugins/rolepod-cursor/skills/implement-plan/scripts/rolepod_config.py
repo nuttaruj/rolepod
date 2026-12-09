@@ -6,7 +6,9 @@ Usage (run as `python3 -I hooks/lib/rolepod_config.py <cmd>`):
          missing, unreadable JSON or the old format (top-level review / gates /
          nudge, or no workflow.mode), keeping any `pool`; no backup; prints
          `wrote <path> (<missing|unreadable|old format>)` only when it wrote
-  mode   prints stable key=value metadata for the effective workflow profile
+  mode   prints stable key=value metadata for the effective workflow profile,
+         ending in review-at=<local|pr> (env ROLEPOD_REVIEW_AT, then
+         workflow.review in the project file, then the global file, then local)
   shell  prints two lines: gates=<off|soft|hard>  nudge=<on|off>
   pool   prints key=value lines: enabled=on|off, configured=yes|no (no = no
          `pool` key at all), then review= consult= critique=
@@ -109,12 +111,37 @@ def selected_mode(project, global_cfg):
         if "workflow" not in cfg:
             continue
         w = cfg.get("workflow")
+        if isinstance(w, dict) and "review" in w and "mode" not in w:
+            continue   # a file that only places the review leaves the mode to the next source
         v = w.get("mode") if isinstance(w, dict) else None
         if v in ("lite", "standard", "full"):
             return v, source, True
         warn("workflow.mode is not lite|standard|full; using standard")
         return "standard", source, True
     return "lite", "default", False
+
+
+def review_at(project, global_cfg):
+    """Where the code review happens: env ROLEPOD_REVIEW_AT, then workflow.review
+    in the project file, then the global file, then `local`. An invalid value
+    warns once and reads as `local`."""
+    env = os.environ.get("ROLEPOD_REVIEW_AT")
+    if env:
+        if env in ("local", "pr"):
+            return env
+        warn("ROLEPOD_REVIEW_AT is not local|pr; using local")
+        return "local"
+    for cfg in (project, global_cfg):
+        if cfg.get("__broken__"):
+            return "local"
+        w = cfg.get("workflow")
+        if not isinstance(w, dict) or "review" not in w:
+            continue
+        if w["review"] in ("local", "pr"):
+            return w["review"]
+        warn("workflow.review is not local|pr; using local")
+        return "local"
+    return "local"
 
 
 def effective(project, global_cfg):
@@ -242,6 +269,8 @@ def main(argv):
         elif cmd in ("shell", "mode"):
             mode, source, modern, gate_value, nudge_value, review_value, review_source = effective(project, cfg)
             lines = ["mode=" + mode, "source=" + source, "modern=" + ("yes" if modern else "no"), "gates=" + gate_value, "nudge=" + nudge_value, "review=" + review_value, "review-source=" + review_source]
+            if cmd == "mode":
+                lines.append("review-at=" + review_at(project, cfg))
             if cmd == "shell":
                 lines = lines[3:5]
         else:

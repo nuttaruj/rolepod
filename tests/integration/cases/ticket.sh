@@ -1907,6 +1907,20 @@ if printf "%s\n" "$TK_POOL_ON" | sed -n "2p" | grep -q "^Pool on → each lens r
 else
   echo "  ✗ tracks: track-end pool line wrong: on=[$TK_POOL_ON] off=[$TK_POOL_OFF]"; fail=$((fail+1))
 fi
+# workflow.review = pr (env ROLEPOD_REVIEW_AT): the Review: line is the pr cell, Track end says the track ends at the pull request, no pool line
+TK_PR3=$(HOME="$TK_HXP" ROLEPOD_REVIEW_AT=pr ROLEPOD_SESSION_MODE=lite bash "$TICKET" log "$TKP" 2 --sha "$TK2_SHA" --note "beta done" 2>&1 | grep -A2 '^Review: ')
+TK_PR4=$(HOME="$TK_HXP" ROLEPOD_REVIEW_AT=pr ROLEPOD_SESSION_MODE=standard bash "$TICKET" log "$TKP4" 2 --sha "$TK2_SHA" --note "beta done" 2>&1 | grep -A2 '^Review: ')
+if [ "$(printf '%s\n' "$TK_PR3" | sed -n '1p')" = "$(HOME="$TK_HNO" bash "$LINT_T" --review-set --tier R3 --mode lite --review-at pr)" ] \
+  && printf '%s\n' "$TK_PR3" | sed -n '2p' | grep -q '^Track end: `workflow.review` = `pr` → the track ends at the pull request' \
+  && ! printf '%s\n' "$TK_PR3" | grep -qE 'Pool on|convening-code-review' \
+  && printf '%s\n' "$TK_PR4" | sed -n '1p' | grep -qF 'lens: security' \
+  && ! printf '%s\n' "$TK_PR4" | sed -n '1p' | grep -qF 'lens: spec' \
+  && printf '%s\n' "$TK_PR4" | sed -n '2p' | grep -q '^Track end: .*lens: security. review.*then the track ends at the pull request' \
+  && ! printf '%s\n' "$TK_PR4" | grep -qE 'Pool on|runs .convening-code-review'; then
+  echo "  ✓ tracks: under workflow.review = pr the log prints the pr Review: cell and a Track end that ends at the pull request (R4: after the security lens)"
+else
+  echo "  ✗ tracks: pr log wrong: R3=[$TK_PR3] R4=[$TK_PR4]"; fail=$((fail+1))
+fi
 TK_DIFF="$TKR_REAL/.rolepod/evidence/review/trk-demo-A.diff"
 if printf '%s\n' "$TK2_LOG" | grep -qF "track A done — review: main...$TK2_SHA" \
   && [ "$(printf '%s\n' "$TK2_LOG" | grep -A1 -F 'track A done — review:' | sed -n '2p')" = "$(HOME="$TK_HNO" bash "$LINT_T" --review-set --tier R3)" ] \
