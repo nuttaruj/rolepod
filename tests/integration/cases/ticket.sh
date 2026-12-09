@@ -6,6 +6,7 @@
 set -uo pipefail
 
 fail=0
+unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 TMP=$(mktemp -d)
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "ticket: mktemp -d failed — refusing to run fixtures against an unresolved \$TMP" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -1920,6 +1921,17 @@ if [ "$(printf '%s\n' "$TK_PR3" | sed -n '1p')" = "$(HOME="$TK_HNO" bash "$LINT_
   echo "  ✓ tracks: under workflow.review = pr the log prints the pr Review: cell and a Track end that ends at the pull request (R4: after the security lens)"
 else
   echo "  ✗ tracks: pr log wrong: R3=[$TK_PR3] R4=[$TK_PR4]"; fail=$((fail+1))
+fi
+# the same from a project .rolepod/config.json of the plan's repo (no env), with ticket.sh run from a cwd outside that repo
+TK_ELSE="$TMP/tk-elsewhere"; mkdir -p "$TK_ELSE"
+printf '{"workflow":{"mode":"lite","review":"pr"}}\n' > "$TKR_REAL/.rolepod/config.json"
+TK_PRJ=$(cd "$TK_ELSE" && HOME="$TK_HNO" ROLEPOD_SESSION_MODE=lite bash "$TICKET" log "$TKP" 2 --sha "$TK2_SHA" --note "beta done" 2>&1 | grep -A1 '^Review: ')
+rm -f "$TKR_REAL/.rolepod/config.json"
+if [ "$(printf '%s\n' "$TK_PRJ" | sed -n '1p')" = "$(HOME="$TK_HNO" bash "$LINT_T" --review-set --tier R3 --mode lite --review-at pr)" ] \
+  && printf '%s\n' "$TK_PRJ" | sed -n '2p' | grep -q '^Track end: `workflow.review` = `pr` → the track ends at the pull request'; then
+  echo "  ✓ tracks: the log reads workflow.review from the plan's repo project config, not the cwd's"
+else
+  echo "  ✗ tracks: project-config pr log wrong: [$TK_PRJ]"; fail=$((fail+1))
 fi
 TK_DIFF="$TKR_REAL/.rolepod/evidence/review/trk-demo-A.diff"
 if printf '%s\n' "$TK2_LOG" | grep -qF "track A done — review: main...$TK2_SHA" \

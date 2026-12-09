@@ -20,6 +20,8 @@ HOOKS="$REPO_DIR/hooks"
 fail=0
 # The hooks expand a literal $SHELL head from the environment; a bare env (cron, a container exec) has none.
 : "${SHELL:=/bin/bash}"; export SHELL
+# An ambient review placement must not leak into the gate cases; a case sets it with a prefix.
+unset ROLEPOD_REVIEW_AT
 
 # The real repo's edit ledger must not grow while this file runs: fixture paths
 # (src/auth/login.py ...) once landed there and read as high-risk edits at the
@@ -2533,6 +2535,22 @@ for s3f_mode in lite standard full; do
   check "S3 ($s3f_mode): high-risk, 0 test edits + a lens report → allow (warn in lite / standard, pass in full)" allow "$s3f_g"
   rm -f "$S3F_TMP/.rolepod/evidence/review/t-spec.md"
 done
+# workflow.review = pr on a high-risk diff (risk-no-test, full): a spec report clears nothing, a security report does
+printf 'report\n' > "$S3F_TMP/.rolepod/evidence/review/t-spec.md"
+s3f_g=$(ROLEPOD_REVIEW_AT=pr s3f_gate "$S3F_TE")
+check "S3 (full, review pr): high-risk, a spec report only → deny" deny "$s3f_g"
+rm -f "$S3F_TMP/.rolepod/evidence/review/t-spec.md"
+printf 'report\n' > "$S3F_TMP/.rolepod/evidence/review/t-security.md"
+s3f_g=$(ROLEPOD_REVIEW_AT=pr s3f_gate "$S3F_TE")
+check "S3 (full, review pr): high-risk, a security report → allow" allow "$s3f_g"
+rm -f "$S3F_TMP/.rolepod/evidence/review/t-security.md"
+# a reader that fails reads as local: the hook neither aborts nor goes silent (no report → deny; a spec report → allow)
+printf 'import sys\nsys.exit(3)\n' > "$S3F_HOOKS/lib/rolepod_config.py"
+s3f_g=$(s3f_gate "$S3F_TE")
+check "S3 (full, failing reader): high-risk, no report → deny (reads as local)" deny "$s3f_g"
+printf 'report\n' > "$S3F_TMP/.rolepod/evidence/review/t-spec.md"
+s3f_g=$(s3f_gate "$S3F_TE")
+check "S3 (full, failing reader): high-risk, a spec report → allow (reads as local)" allow "$s3f_g"
 rm -rf "$S3F_TMP"
 fi
 # ── cross-family runner resolution: NEITHER candidate exists → the hooks

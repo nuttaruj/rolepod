@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PY="$ROOT/hooks/lib/rolepod_config.py"
 fail=0
+unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -198,6 +199,12 @@ for kind in old-gates old-with-workflow no-mode; do
   O=$(HOME="$IR" python3 -I "$PY" init 2>"$TMP/iold.err"); RC=$?
   if [ "$O" = "wrote $IR/.rolepod/config.json (old format)" ] && [ ! -s "$TMP/iold.err" ] && [ "$(ls -A "$IR/.rolepod" | wc -l | tr -d ' ')" = 1 ] && python3 -c "import json; d=json.load(open('$IR/.rolepod/config.json')); assert d['workflow']=={'mode':'lite'} and d['pool']=={'cross-family':'on','reviewer':{'review':'codex claude'}} and 'review' not in d and 'gates' not in d and 'nudge' not in d"; then ok "init: $kind rewritten to Lite, pool kept, no backup"; else bad "init: $kind failed (out='$O' rc=$RC)"; fi
 done
+# a global file that places only workflow.review (no workflow.mode) is rewritten, but the review placement survives
+IR="$TMP/ireview"; mkdir -p "$IR/.rolepod"; printf '{"workflow":{"review":"pr"}}' > "$IR/.rolepod/config.json"
+O=$(HOME="$IR" python3 -I "$PY" init 2>"$TMP/irev.err"); RC=$?
+if [ "$O" = "wrote $IR/.rolepod/config.json (old format)" ] && [ ! -s "$TMP/irev.err" ] && [ "$RC" = 0 ] && python3 -c "import json; d=json.load(open('$IR/.rolepod/config.json')); assert d['workflow']=={'mode':'lite','review':'pr'}"; then ok "init: workflow.review survives the rewrite"; else bad "init: workflow.review lost (out='$O' rc=$RC)"; fi
+O=$(cd "$IR" && HOME="$IR" python3 -I "$PY" mode 2>&1 | awk -F= '$1 == "review-at" {print $2}')
+[ "$O" = pr ] && ok "init: the rewritten file still reads review-at=pr" || bad "init: review-at after the rewrite = '$O'"
 # unreadable JSON: rewritten with the defaults
 IR="$TMP/ibroken"; mkdir -p "$IR/.rolepod"; printf '{ not json' > "$IR/.rolepod/config.json"
 O=$(HOME="$IR" python3 -I "$PY" init 2>&1); RC=$?

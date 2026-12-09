@@ -11,6 +11,7 @@ set -euo pipefail
 # Most brief assertions exercise Standard review routing; pin that profile
 # explicitly so the global Lite default does not alter their seam.
 export ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=default
+unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 
 fail=0
 TMP=$(mktemp -d)
@@ -4295,9 +4296,40 @@ RP_HOME="$TMP/home-pr"; mkdir -p "$RP_HOME/.rolepod"; printf '{"workflow":{"mode
 [ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite 2>/dev/null)" = 'Review: `none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr from global config"; }
 [ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite --review-at local 2>/dev/null)" = "Review: $RS_LENS" ] || { rp_ok=0; echo "  . --review-at local over config"; }
 [ "$(HOME="$RP_HOME" ROLEPOD_REVIEW_AT=local ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite 2>/dev/null)" = "Review: $RS_LENS" ] || { rp_ok=0; echo "  . env local over config"; }
+[ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite --print-review-at 2>/dev/null)" = pr ] || { rp_ok=0; echo "  . --print-review-at from config"; }
+[ "$(HOME="$RP_HOME" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite --review-at local --print-review-at 2>/dev/null)" = local ] || { rp_ok=0; echo "  . --print-review-at with the flag"; }
+[ "$(HOME="$HOME_NOXP" ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R3 --mode lite --print-review-at 2>/dev/null)" = local ] || { rp_ok=0; echo "  . --print-review-at unset"; }
 [ "$(HOME="$HOME_NOXP" ROLEPOD_REVIEW_AT=pr ROLEPOD_PROJECT_ROOT="$TMP" bash "$LINT" --review-set --tier R2 --mode full 2>/dev/null)" = 'Review: `none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr from env"; }
-rc=0; bash "$LINT" --review-set --tier R2 --review-at bogus >/dev/null 2>&1 || rc=$?
-[ "$rc" -eq 2 ] || { rp_ok=0; echo "  . --review-at bogus rc=$rc"; }
+for ra in bogus ""; do
+  rc=0; o=$(bash "$LINT" --review-set --tier R2 --review-at "$ra" 2>"$TMP/rs.err") || rc=$?
+  [ "$rc" -eq 2 ] && [ -z "$o" ] && [ "$(grep -c . "$TMP/rs.err")" -eq 1 ] || { rp_ok=0; echo "  . --review-at [$ra] rc=$rc out=[$o]"; }
+done
+# a non-last code task of a multi-code-task track: R3 gets the pr cell, R4 names the track-end security lens (pr)
+cat > "$TMP/brief-r4-two.md" <<'EOF'
+### Task 1: auth files
+- **Delivers:** x
+- **Blocked by:** none
+- [ ] **Files:** `src/auth/a.py`, `src/auth/b.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+### Task 2: more auth files
+- **Delivers:** y
+- **Blocked by:** 1
+- [ ] **Files:** `src/auth/c.py`, `src/auth/d.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+mrev() { HOME="$HOME_XP" ROLEPOD_REVIEW_AT="$2" ROLEPOD_SESSION_MODE=lite ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$1" 2>/dev/null | awk '/^## Reviewers/{getline; print; exit}'; }
+[ "$(mrev "$TMP/brief-tier-r3-two.md" pr)" = '`none` in this session — '"$RS_PRTAIL" ] || { rp_ok=0; echo "  . pr multi-code R3 track: $(mrev "$TMP/brief-tier-r3-two.md" pr)"; }
+[ "$(mrev "$TMP/brief-r4-two.md" pr)" = '`none` — the track-end security lens covers this task, then the review is on the pull request (`workflow.review` = `pr`)' ] || { rp_ok=0; echo "  . pr multi-code R4 track: $(mrev "$TMP/brief-r4-two.md" pr)"; }
+[ "$(mrev "$TMP/brief-tier-r3-two.md" local)" = '`none` — the track-end review covers this task' ] || { rp_ok=0; echo "  . local multi-code R3 track"; }
+[ "$(mrev "$TMP/brief-r4-two.md" local)" = '`none` — the track-end review covers this task' ] || { rp_ok=0; echo "  . local multi-code R4 track"; }
 if [ "$rp_ok" = 1 ]; then echo "  ✓ --review-set under workflow.review = pr: the pull-request cell (R4 keeps the security lens), no pool line; config, env and flag resolve in order"
 else echo "  ✗ --review-set pr cell wrong"; fail=$((fail+1)); fi
 # A brief of a task no longer carries the round or dispatch mechanics.

@@ -6,6 +6,7 @@
 # Hermetic: it re-runs itself under `env -i` (no CLI session variables), with an isolated
 # HOME holding a fixture config (a non-default mode, the pool on) and a stub pool member.
 set -uo pipefail
+unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 
 if [ -z "${SKILLS_ONLY_ISOLATED:-}" ]; then
   exec env -i PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" SKILLS_SRC="${SKILLS_SRC:-}" SKILLS_ONLY_ISOLATED=1 bash "${BASH_SOURCE[0]}"
@@ -101,7 +102,7 @@ out=$(ROLEPOD_REVIEW_AT=pr bash "$D/skills/write-plan/scripts/plan-lint.sh" --re
 n=$(printf '%s\n' "$out" | grep -c 'rolepod_config.py is missing')
 { [ "$rc" -eq 0 ] && [ "$n" -eq 1 ] && has "$out" 'lens: spec' && ! has "$out" 'on the pull request'; } && ok "plan-lint --review-set with no reader reads the env as local (the lens cell), one notice" || bad "plan-lint stripped, env pr: rc=$rc [$out]"
 out=$(bash "$D/skills/write-plan/scripts/plan-lint.sh" --review-set --tier R3 --mode lite --review-at pr 2>&1); rc=$?
-{ [ "$rc" -eq 0 ] && has "$out" 'on the pull request'; } && ok "plan-lint --review-set --review-at pr needs no reader" || bad "plan-lint stripped, flag pr: rc=$rc [$out]"
+{ [ "$rc" -eq 0 ] && has "$out" 'on the pull request' && ! has "$out" 'is missing'; } && ok "plan-lint --review-set --review-at pr needs no reader" || bad "plan-lint stripped, flag pr: rc=$rc [$out]"
 out=$(ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=global bash "$D/skills/write-plan/scripts/plan-lint.sh" --brief 1 plan.md 2>&1); rc=$?
 { [ "$rc" -eq 0 ] && has "$out" 'rolepod_config.py is missing' && has "$out" '^Workflow mode: standard'; } && ok "plan-lint with a session mode in the env still says its reader is missing" || bad "plan-lint stripped, env mode: rc=$rc [$out]"
 out=$(bash "$D/skills/using-rolepod/scripts/workflow-mode.sh" 2>&1); rc=$?

@@ -1645,7 +1645,7 @@ EOF
       done
     fi
     if [ "$tt_total" -gt 0 ] && [ "$tt_total" -eq "$tt_done" ] && [ "$tt_role" -gt 0 ] && [ "$tt_tip" -eq 1 ]; then
-      local tbase tline tdir tpath first_sha="" tt_code=0 tt_top=R3 rcell ctid cowner cblocked cdone ctier ctrack
+      local tbase tline tdir tpath first_sha="" tt_code=0 tt_top=R3 rcell rat ctid cowner cblocked cdone ctier ctrack
       # A docs-only track (every role-owned task briefed R1) or a track with
       # one code task (its owner ran the lenses) takes no track-end review:
       # print just `track <id> done`.
@@ -1706,19 +1706,22 @@ EOF
         printf '%s\n' "$tline"
         # The cell lives in plan-lint.sh --review-set (one home; an R2 / R3 / R4 set adds the
         # pool-on line when the pool is on); a failing call prints a pointer line and never fails log.
-        rcell=$(ROLEPOD_BRIEF_NOREC=1 bash "$LINT" --review-set --tier "$tt_top" 2>/dev/null) \
+        # The project config is the plan's repo's, whatever the cwd (workflow.review is read live, not frozen at session start).
+        rat=$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$log_root}" bash "$LINT" --review-set --tier "$tt_top" --print-review-at 2>/dev/null) || rat=local
+        case "$rat" in pr) ;; *) rat=local ;; esac
+        rcell=$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$log_root}" ROLEPOD_BRIEF_NOREC=1 bash "$LINT" --review-set --tier "$tt_top" --review-at "$rat" 2>/dev/null) \
           || rcell="Review: unknown — run plan-lint.sh --review-set --tier $tt_top"
         printf '%s\n' "$rcell"
-        # A cell that names the pull request (workflow.review = pr): the track ends there, not in a convening-code-review round.
-        case "$rcell" in
-        *'`workflow.review` = `pr`'*)
+        # workflow.review = pr: the track ends at the pull request, not in a convening-code-review round.
+        case "$rat" in
+        pr)
           if [ "$tt_top" = R4 ]; then
             echo "Track end: \`workflow.review\` = \`pr\` → the last code task's owner runs the \`lens: security\` review from the \`Review:\` line on the track diff and fixes each BLOCKER / MAJOR, then the track ends at the pull request: the Lead commits the fixes in the track worktree and \`ticket.sh finish <worktree>\` merges the track. No \`convening-code-review\` track-end round."
           else
             echo "Track end: \`workflow.review\` = \`pr\` → the track ends at the pull request: no in-session review round; the Lead commits the track worktree and \`ticket.sh finish <worktree>\` merges the track."
           fi ;;
         *)
-        echo "Track end: a track with two or more code tasks → its last code task's owner runs \`convening-code-review\` with the \`Review:\` line \`ticket.sh log\` prints, on the track diff, and fixes each BLOCKER / MAJOR (owner gone → a fresh owner of its role; an owner that cannot dispatch returns the diff unreviewed and the Lead runs \`convening-code-review\`); the Lead commits the fixes in the track worktree, then \`ticket.sh finish <worktree>\` merges the track. A track with one code task → its owner ordered its own review before returning, and the track takes no track-end review." ;;
+          echo "Track end: a track with two or more code tasks → its last code task's owner runs \`convening-code-review\` with the \`Review:\` line \`ticket.sh log\` prints, on the track diff, and fixes each BLOCKER / MAJOR (owner gone → a fresh owner of its role; an owner that cannot dispatch returns the diff unreviewed and the Lead runs \`convening-code-review\`); the Lead commits the fixes in the track worktree, then \`ticket.sh finish <worktree>\` merges the track. A track with one code task → its owner ordered its own review before returning, and the track takes no track-end review." ;;
         esac
       fi
     fi

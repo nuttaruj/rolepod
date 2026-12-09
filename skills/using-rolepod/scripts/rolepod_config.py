@@ -227,9 +227,15 @@ def init():
                 reason = "old format"
         os.makedirs(d, exist_ok=True)
         contents = DEFAULT_CONFIG
-        if isinstance(existing, dict) and isinstance(existing.get("pool"), dict):
+        keep_pool = isinstance(existing, dict) and isinstance(existing.get("pool"), dict)
+        old_w = existing.get("workflow") if isinstance(existing, dict) else None
+        keep_review = isinstance(old_w, dict) and "review" in old_w   # the review placement survives the rewrite
+        if keep_pool or keep_review:
             replacement = json.loads(DEFAULT_CONFIG)
-            replacement["pool"] = existing["pool"]
+            if keep_pool:
+                replacement["pool"] = existing["pool"]
+            if keep_review:
+                replacement["workflow"]["review"] = old_w["review"]
             contents = json.dumps(replacement, indent=2) + "\n"
         # Complete file or nothing: a concurrent reader or init never sees a
         # half-written config. A symlinked config is written through to its target.

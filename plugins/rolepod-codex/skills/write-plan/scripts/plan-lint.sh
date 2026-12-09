@@ -24,6 +24,7 @@
 #   code task — then its own cell. Round mechanics live in convening-code-review, never here.
 #   Under `workflow.review` = `pr` (reader line review-at=; `--review-set --review-at <local|pr>`
 #   overrides) the cell names the pull request instead: R2 / R3 no lens, R4 the security lens alone.
+#   `--print-review-at` prints just the resolved value (local | pr), for a caller that branches on it.
 #   `--plan-worktree`: the task runs in the plan worktree (branch
 #   <feature>/plan, path .worktrees/<feature>) — Worktree and Bounds
 #   follow from it.
@@ -35,7 +36,7 @@
 #   no `Files:` line — no brief is printed for it. Field labels
 #   match with or without `**bold**` (real plans use both dialects).
 #
-# Usage: scripts/plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <m>] [--match <perf,ui,arch>]
+# Usage: scripts/plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <m>] [--match <perf,ui,arch>] [--review-at <local|pr>] [--print-review-at]
 #   Prints `Review: <cell>` — the same cell --brief prints (one function); an R2 / R3 / R4
 #   set adds the pool-on external line under it when the pool is on.
 #   Mode: --mode (a value outside lite / standard / full → lite), else the --brief
@@ -591,24 +592,29 @@ rp_resolve_wmode() {
 }
 
 # Where the review happens (local | pr): the reader's review-at line, else local. Sets and
-# exports RP_REVIEW_AT for rsetcell / poolline; reads BRIEF_ROOT. A missing reader = local.
+# exports RP_REVIEW_AT for rsetcell / poolline; reuses the reader output rp_resolve_wmode
+# captured (BRIEF_CFG), else reads it; reads ROLEPOD_PROJECT_ROOT / BRIEF_ROOT. A missing reader = local.
 rp_resolve_review_at() {
   RP_REVIEW_AT=local
-  rp_resolve_reader
-  if [ -f "$BRIEF_READER" ]; then
-    RP_REVIEW_AT="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$BRIEF_ROOT}" python3 -I "$BRIEF_READER" mode 2>/dev/null | awk -F= '$1 == "review-at" {print $2}')"
+  if [ -z "${BRIEF_CFG:-}" ]; then
+    rp_resolve_reader
+    if [ -f "$BRIEF_READER" ]; then
+      BRIEF_CFG="$(ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-${BRIEF_ROOT:-}}" python3 -I "$BRIEF_READER" mode 2>/dev/null || true)"
+    fi
   fi
+  RP_REVIEW_AT="$(printf '%s\n' "${BRIEF_CFG:-}" | awk -F= '$1 == "review-at" {print $2}')"
   case "$RP_REVIEW_AT" in local|pr) ;; *) RP_REVIEW_AT=local ;; esac
   export RP_REVIEW_AT
 }
 
 if [ "${1:-}" = "--review-set" ]; then
   shift
-  RS_USAGE="usage: plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <lite|standard|full>] [--match <perf,ui,arch>] [--review-at <local|pr>]"
-  RS_TIER=""; RS_MODE=""; RS_MODE_GIVEN=0; RS_MATCH=""; RS_REVIEW_AT=""
+  RS_USAGE="usage: plan-lint.sh --review-set --tier <R1|R2|R3|R4> [--mode <lite|standard|full>] [--match <perf,ui,arch>] [--review-at <local|pr>] [--print-review-at]"
+  RS_TIER=""; RS_MODE=""; RS_MODE_GIVEN=0; RS_MATCH=""; RS_REVIEW_AT=""; RS_PRINT=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --review-at) [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_REVIEW_AT="$2"; shift 2 ;;
+      --print-review-at) RS_PRINT=1; shift ;;
+      --review-at) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_REVIEW_AT="$2"; shift 2 ;;
       --tier)  [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_TIER="$2"; shift 2 ;;
       --mode)  [ $# -ge 2 ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_MODE="$2"; RS_MODE_GIVEN=1; shift 2 ;;
       --match) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$RS_USAGE" >&2; exit 2; }; RS_MATCH="$2"; shift 2 ;;
@@ -631,21 +637,23 @@ if [ "${1:-}" = "--review-set" ]; then
       rp_resolve_wmode; RS_MODE="$BRIEF_WMODE"
     fi
   fi
-  # Pool line (R2 / R3 / R4 only): read here whatever ROLEPOD_BRIEF_NOREC says; a missing reader = off.
-  RP_BRIEF_POOLRD=""
-  if [ "$RS_TIER" = R2 ] || [ "$RS_TIER" = R3 ] || [ "$RS_TIER" = R4 ]; then
-    rp_resolve_reader
-    [ -f "$BRIEF_READER" ] && RP_BRIEF_POOLRD="$BRIEF_READER"
-    ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+  RS_SET=0; [ "$RS_TIER" = R1 ] || RS_SET=1   # R2 / R3 / R4
+  if [ "$RS_SET" = 1 ]; then
+    ROLEPOD_PROJECT_ROOT="${ROLEPOD_PROJECT_ROOT:-${BRIEF_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}"
     export ROLEPOD_PROJECT_ROOT
   fi
-  export RP_BRIEF_POOLRD
   if [ -n "$RS_REVIEW_AT" ]; then RP_REVIEW_AT="$RS_REVIEW_AT"; export RP_REVIEW_AT
-  elif [ "$RS_TIER" != R1 ]; then
-    [ -n "${BRIEF_ROOT:-}" ] || BRIEF_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-    rp_resolve_review_at
+  elif [ "$RS_SET" = 1 ]; then rp_resolve_review_at
   else RP_REVIEW_AT=local; export RP_REVIEW_AT
   fi
+  if [ "$RS_PRINT" = 1 ]; then printf '%s\n' "$RP_REVIEW_AT"; exit 0; fi   # the resolved value alone, for a caller that branches on it
+  # Pool line (R2 / R3 / R4 only, never under pr): read here whatever ROLEPOD_BRIEF_NOREC says; a missing reader = off.
+  RP_BRIEF_POOLRD=""
+  if [ "$RS_SET" = 1 ] && [ "$RP_REVIEW_AT" != pr ]; then
+    rp_resolve_reader
+    [ -f "$BRIEF_READER" ] && RP_BRIEF_POOLRD="$BRIEF_READER"
+  fi
+  export RP_BRIEF_POOLRD
   awk -v mode="$RS_MODE" -v tier="$RS_TIER" -v sel="$RS_MATCH" "$RSET_AWK"'BEGIN { print "Review: " rsetcell(mode, tier, sel); pl = poolline(tier); if (pl != "") print pl }'
   exit $?
 fi
@@ -1424,7 +1432,8 @@ EOF
     [ "$BRIEF_CODE" -eq 1 ] && BRIEF_ONLYCODE=1
   fi
   rp_resolve_wmode
-  rp_resolve_review_at
+  # The tier probe (ROLEPOD_BRIEF_NOREC) reads only `## Tier`: no review placement to resolve.
+  if [ -n "${ROLEPOD_BRIEF_NOREC:-}" ]; then RP_REVIEW_AT=local; export RP_REVIEW_AT; else rp_resolve_review_at; fi
   # Pool on/off for the external lens line: the awk reads it only for an R2 / R3 / R4 brief (RP_BRIEF_POOLRD);
   # any reader error or a missing reader = off; the recursive tier call never reads it.
   RP_BRIEF_POOLRD=""
