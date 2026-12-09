@@ -21,7 +21,7 @@ Route each request on its intent, scope and tier. A tool call, config change or 
 | **R1** trivial edit | a docs-only diff, any size — or ≤5 lines in 1 file with zero logic lines (comment, blank, user-facing text in a string; never a URL, path, key, regex, query or a value code branches on), not high-risk, ≤3 tool calls | direct edit; the edit echo is the verify; no review |
 | **R2** one file + test | 1 source file + its own test, clear scope, logic, ≈≤30 logic lines, not high-risk | its step 2 skill still fires (bug → `debug-issue`, else `orchestrating-plans`); a 3-5 line chat checklist (goal, done-when, verify command) replaces spec + plan; a task owner builds it on main, then the Lead commits |
 | **R3** multi-file | several source files, vague scope, or sequencing / delegation | an approved spec/change list already enumerates ≤3 ordered tasks and each task's files, verify command, and dependencies; single owner, no parallel work, high-risk path, changed acceptance, added source file or mid-plan compaction → Build → `orchestrating-plans` with the inline checklist. Otherwise a clear R3 → step 2's chat design, else the full spine |
-| **R4** high-risk | a high-risk path — auth, tokens, billing, credits, secrets, data deletion, … (the full list: Stop conditions) — any size, one constant included | the full spine; review intensity comes from `workflow.mode` and follows `convening-code-review` (Lite has two `rolepod-reviewer` lenses only); never downgrade risk; 1 file, ≤5 lines, comment / blank only → R2 |
+| **R4** high-risk | a high-risk path — auth, tokens, billing, credits, secrets, data deletion, … (the full list: Stop conditions) — any size, one constant included | the full spine; review intensity comes from `workflow.mode` and follows `convening-code-review` (Lite has two `rolepod-reviewer` lenses only; `workflow.review` = `pr` → the security lens only); never downgrade risk; 1 file, ≤5 lines, comment / blank only → R2 |
 
 - Unsure about risk or dependencies → the higher tier. Unsure about size → inspect affected regions and `git status` once work starts.
 - The task grows (a second source file, hidden logic, a risk path) → re-tier up at once, never down: print the new Route line before the next edit or dispatch; a risk path (credits, auth, …) → R4 and its review floor.
@@ -90,7 +90,7 @@ Done when: the route is stated (R2 and up), the named skill is loaded and its ow
 
 {{INCLUDE: core/fragments/risk-paths.md}}
 
-- A high-risk path with no reports from the active mode's R4 set at ship → STOP (`convening-code-review` Pick the set; Lite = the two lenses).
+- A high-risk path with no reports from the active mode's R4 set at ship → STOP (`convening-code-review` Pick the set; Lite = the two lenses; `workflow.review` = `pr` → the security report).
 - A merge authorized while a required CI lane runs → wait as `finish-work` CI lanes says; never end a turn on "ping me" or hand the wait to the user.
 - A diff mixing unrelated concerns at push → split the PRs (`finish-work` Pre-merge gate).
 - Concurrent sessions share the REF as well as the files: a sibling / concurrent session warning at session start → before editing a SHARED file, work in `git check-ignore -q .worktrees/ || printf '\n.worktrees/\n' >> "$(git rev-parse --git-path info/exclude)"` then `git worktree add .worktrees/<task> -b <branch>` (disjoint edits flow free); work held for authorization stays on its own branch, never merged into a SHARED branch before the answer; push → `finish-work` ("Before any push").

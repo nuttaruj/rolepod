@@ -97,6 +97,8 @@ Keep your own duty. When it has you change a file in the repository, work as a c
 
 No pull-request host: use the same flow, with the branch name and a report file path in place of the pull request.
 
+A team whose reviewer works on pull requests sets `workflow.review` to `pr` in the project's `.rolepod/config.json`; the code-writing agent then opens the pull request, reports its link and stops.
+
 Optional, for a code-writing agent only, when the user wants stricter behaviour: paste `plugins/rolepod/hooks/always-on-core.md` from the repository at the start of that agent's standing instructions. It is fully rendered and costs about 6 KB per agent. Never paste it into a coordinator, reviewer or QA agent.
 
 ## (d) Threads
@@ -116,6 +118,7 @@ A thread is a second conversation of the same agent: its own context, but the ag
 3. No session-start injection exists. The function block, and the optional always-on file, are the only always-on text.
 4. The function block is the only role restriction. If your host can also limit an agent's tools, apply that limit too.
 5. Specs, plans and review reports are saved under `docs/rolepod/` in the checkout, and rolepod keeps that folder out of git unless the user chooses to track it. Agents in separate checkouts cannot see each other's copy, so the pull request or issue is the shared copy (see the closing lines of each block). The coordinator reads the plan there, never in the writer's checkout.
+6. A team whose reviewer works on pull requests sets `workflow.review` to `pr` in the project's `.rolepod/config.json`: the writer's session then runs no review lens, except `lens: security` on high-risk work.
 6. One writer per checkout: at any moment only one agent edits a given working directory. Other agents may read it. If the host has no git, run the writers one at a time.
 
 ## (f) Update

@@ -28,13 +28,14 @@ Done when: diff file, H1 and hash recorded; inputs in hand.
 ### 2. Pick the set
 
 - Every reviewer = `rolepod-reviewer` + a `lens:`; the two lenses = `lens: spec` + `lens: standards`; a Standard / Full R2 with no plan or spec → the standards lens only.
-- The brief's Reviewers or `Review:` line wins; none → `../write-plan/scripts/plan-lint.sh --review-set --tier <R2|R3|R4> [--match <perf,ui,arch>]`. A high-risk path in the unreviewed diff → R4 regardless:
+- The brief's Reviewers or `Review:` line wins (`workflow.review` = `pr` → a user's direct ask to review a diff still runs here); none → `../write-plan/scripts/plan-lint.sh --review-set --tier <R2|R3|R4> [--match <perf,ui,arch>]`. A high-risk path in the unreviewed diff → R4 regardless:
 
 High-risk paths — auth, billing, payments, credits, migration, data deletion, secrets, tokens, crypto, permissions, security (override: `.rolepod/risk-paths`). A high-risk path is code that handles one of these — reads, refreshes, stores, sends or logs it, a third-party credential included — not only code that changes its rules.
 
 - No script → the Review set below at the carried mode, never re-read (a config change takes effect in a new session); none carried → `using-rolepod`'s `scripts/workflow-mode.sh` once. A helper or `plan-lint.sh` call without the native mode environment gets `ROLEPOD_SESSION_MODE` and `ROLEPOD_SESSION_SOURCE` from the carried profile.
 
 **Review set** (round 1, each `rolepod-reviewer` + `lens:`; mode unknown → Lite). Lite, any tier: the two lenses only. Standard: R2 / R3 the two lenses + each matched lens · R4 the two lenses + `lens: security` (`depth: checklist`). Full: as Standard, but R4 `depth: full` + one adversarial pass.
+`workflow.review` = `pr` → the team's reviewer reviews on the pull request: no in-session lens at R2 / R3; R4, every mode, keeps `lens: security` in the session (`depth: checklist`; Full `depth: full`) before the pull request opens. Unset or `local` → the set above.
 
 - Matched rows: performance regression → `lens: perf` · UI / interaction / a11y → `lens: ui` · architecture / cross-module → `lens: arch`; the writer's unit tests are the floor, and user-visible behaviour (a UI / E2E flow) is no review row — `rolepod-qa` observes it at Ship.
 - Pool on + R2-R4 → each lens external via `cross-family` kind review (`--lens <lens>`); internal: comment / config / rename-only diffs, a wide-effort session, `lens: security`, specialists. A failed, weak or refused external (weak = an empty or PARTIAL return, a changed file missing from its Scope list, a bare verdict, or no claim walked) → `rolepod-reviewer`, same lens, same round; no `cross-family` → internal lenses.

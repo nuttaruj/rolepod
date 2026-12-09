@@ -103,14 +103,17 @@ reviewer	skills/adversarial-review/SKILL.md	6691
 reviewer	skills/review-code/SKILL.md	11437
 reviewer	skills/review-security/SKILL.md	8053
 scout	agents/rolepod-scout.md	6689
-note	lead	session-path	72517	host thread rule in four skills
-note	lead	skills/convening-code-review/SKILL.md	12086	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent
-note	lead	skills/implement-plan/SKILL.md	9530	sub-agent ban vs a session on its own branch
-note	lead	skills/using-rolepod/SKILL.md	9244	team-host peer agent first in the dispatch fallback; host thread
+note	lead	session-path	73427	host thread rule in four skills; workflow.review = pr rule
+note	lead	skills/convening-code-review/SKILL.md	12430	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule
+note	lead	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
+note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause
 note	lead	skills/using-rolepod/references/model-tiers.md	9448	team-host peer agent first in the portable role dispatch; host thread
-note	lead	standing	19139	using-rolepod team-host fallback; host thread
-note	owner	code-writer-own	22440	implement-plan own-branch commit rule
-note	owner	skills/implement-plan/SKILL.md	9530	sub-agent ban vs a session on its own branch
-note	review-round	lite-r4-round1	46834	convening-code-review team-host peer reviewer bullet; thread review rule
-note	review-round	standard-r4-round1	72261	convening-code-review team-host peer reviewer bullet; thread review rule
+note	lead	standing	19238	using-rolepod team-host fallback; host thread; workflow.review = pr clause
+note	owner	code-writer-own	22528	implement-plan own-branch commit rule; workflow.review = pr clause
+note	owner	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
+note	review-round	lite-r4-round1	47178	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule
+note	review-round	standard-r4-round1	72605	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule
 note	lead	skills/coordinating-parallel-tracks/SKILL.md	9128	host thread worktree and plan-file rule
+note	lead	skills/finish-work/SKILL.md	13880	workflow.review = pr rule and menu clause
+note	lead	skills/orchestrating-plans/SKILL.md	10774	workflow.review = pr: no track-end or final branch round
+note	lead	skills/using-rolepod/references/session-mode.md	1493	how to set workflow.review

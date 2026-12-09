@@ -1,1 +1,2 @@
 **Review set** (round 1, each `rolepod-reviewer` + `lens:`; mode unknown → Lite). Lite, any tier: the two lenses only. Standard: R2 / R3 the two lenses + each matched lens · R4 the two lenses + `lens: security` (`depth: checklist`). Full: as Standard, but R4 `depth: full` + one adversarial pass.
+`workflow.review` = `pr` → the team's reviewer reviews on the pull request: no in-session lens at R2 / R3; R4, every mode, keeps `lens: security` in the session (`depth: checklist`; Full `depth: full`) before the pull request opens. Unset or `local` → the set above.

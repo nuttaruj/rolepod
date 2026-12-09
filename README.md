@@ -254,6 +254,7 @@ uninstall/reinstall leaves it alone too, and uninstall never removes the file.
 | Key | Values | Default | Scope |
 |---|---|---|---|
 | `workflow.mode` | `lite` \| `standard` \| `full` | `lite` | Machine profile; project `.rolepod/config.json` overrides. Every mode runs the hooks; the mode sets how strict each gate is (`lite` is the loosest, `full` blocks the most) from a fixed table in [docs/hooks.md](docs/hooks.md#gates-by-mode). Legacy `review`, `gates`, and `nudge` keys are ignored. |
+| `workflow.review` | `local` \| `pr` | `local` | `pr` moves the code review to the pull request; high-risk work keeps its `lens: security` review in the session. Project file overrides the machine file; env `ROLEPOD_REVIEW_AT` overrides both; read at each use. |
 | `pool.cross-family` | `"on"` \| `"off"` | `"off"` | Machine only. `"off"` disables the external pool even if members are listed |
 | `pool.reviewer.review` | space-separated CLI names | (none) | Machine only. Round 1 on R3 / R4: two externals run the spec and standards lenses separately (`--lens spec`, `--lens standards`) in every mode; R2 keeps internal lenses, R1 has no review; Full R4 adds external adversarial; the security lens and specialists stay internal; a failed or weak lens falls back to the internal lens; round 2+ is internal |
 | `pool.reviewer.consult` | space-separated CLI names | (none) | Machine only. External debug consult after 2 failed local attempts |

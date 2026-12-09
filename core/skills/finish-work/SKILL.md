@@ -24,6 +24,7 @@ Waiver: a failing check blocks merge unless the user waives that gate by name. A
 
 - **Evidence** — each receipt's Verify status, plus ONE full-suite run through `check-work` on the plan's full diff, whose block names the `Verified tree` id. `UNVERIFIED` or `PARTIAL` blocks merge; green tests alone do not satisfy it. Wrong-surface, flaky or skipped evidence → `check-work` Run it. The `Verified tree` equals `scripts/docs-mode.sh tree HEAD` on a clean tree → cite the block, no re-run (an ignored input the check reads changed since → re-run it).
 - **Review reports** — the required set comes per track: the `Review:` and `Track end:` lines `ticket.sh log` printed, never per R4 task; no script → the set below. Every floor stays; a missing, empty or partial required report keeps its round open: its assigned isolated reviewer completes it in that round on the frozen H1, never a Lead substitute (`convening-code-review`).
+  - `workflow.review` = `pr` → the required reports are the `pr` set alone (R4: the security report); Open PR is the default finish: open it, report its link and stop — never wait for the review, never merge. Review comments come back through `review-code`'s `references/receiving-findings.md`.
   - Two or more tracks, or a size-sliced track → the final branch review report from `orchestrating-plans` Final branch review is required; its rulings reach the menu.
 - **Snapshot and floor** — a commit past the last Snapshot is a new delta reviewed at its own tier (an R1 delta needs none), never a full re-review.
   - H1 reports stay immutable; never relabel H1.
@@ -63,7 +64,7 @@ Done when: the menu size and the cleanup owner are known.
 | Option | When | Valid in detached HEAD? |
 |--------|------|-------------------------|
 | **Merge to main** | All gates green, user authorized | no |
-| **Open PR** | Needs upstream review or CI on the PR runner | yes |
+| **Open PR** | Needs upstream review or CI on the PR runner; `workflow.review` = `pr` → the default (Review reports) | yes |
 | **Keep open** | More work planned; checkpoint commit only | yes |
 
 Fill `templates/finish-menu.md` (no template → gate status, Rulings made, options, follow-ups carried, recommendation, awaiting authorization for).

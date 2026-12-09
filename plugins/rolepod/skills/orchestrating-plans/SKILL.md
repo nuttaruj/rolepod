@@ -68,7 +68,7 @@ Done when: the task is committed, its boxes flipped, its owner stopped or kept f
 
 ### 4. Review at its seam
 
-- Every code task → its track end (`ticket.sh log`'s `Track end:` / `Review:` lines); a track holding an R4 task takes the mode's R4 set, the threat list in the brief. No script → the last code task's owner runs `convening-code-review` on `git diff <base>...<track branch>` with `plan-lint.sh --review-set --tier <the track's highest tier>`. A docs-only track takes none.
+- Every code task → its track end (`ticket.sh log`'s `Track end:` / `Review:` lines); a track holding an R4 task takes the mode's R4 set, the threat list in the brief. No script → the last code task's owner runs `convening-code-review` on `git diff <base>...<track branch>` with `plan-lint.sh --review-set --tier <the track's highest tier>`. A docs-only track takes none. A `Review:` line that names the pull request → no track-end round; the R4 security lens runs before the track is done.
 - Findings → ONE fix task to the owning role; rounds, rulings and closure live in `convening-code-review` Fix-verify.
 - A missing or partial report keeps its round open; never substitute your own review while agents exist.
 
@@ -83,6 +83,7 @@ Done when: every track is merged.
 
 ### 6. Final branch review
 
+- A `Review:` line that names the pull request → no final branch review.
 - Two or more tracks, or a size-sliced track → `convening-code-review` with one fresh strong `rolepod-reviewer`, both axes, on `git diff <plan base>...HEAD` after every merge.
 - One unsliced track → none; its track-end review is the branch review.
 - The plan's Ship group lines are the seams to check, not a review of their own; an R4 task → `plan-lint.sh --review-set --tier R4` joins on its seam.

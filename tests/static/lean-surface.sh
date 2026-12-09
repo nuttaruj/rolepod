@@ -406,7 +406,7 @@ check "plan-lint.sh and ticket.sh carry byte-identical awk fence text" \
 # Lite / Standard / Full segments are cut at "Standard:" and "Full:". A cell run
 # with no --match names no specialist at R2, so the R2 specialist wording
 # ("a matched row adds that role") is read from the fragment segment, R3 from the cell too.
-RS_FRAG=$(cat core/fragments/review-set.md)
+RS_FRAG=$(head -n 1 core/fragments/review-set.md)
 RS_LITE=${RS_FRAG%%Standard:*}
 RS_REST=${RS_FRAG#*Standard:}
 RS_STD=${RS_REST%%Full:*}

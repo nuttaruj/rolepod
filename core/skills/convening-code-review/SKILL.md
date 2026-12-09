@@ -28,7 +28,7 @@ Done when: diff file, H1 and hash recorded; inputs in hand.
 ### 2. Pick the set
 
 - Every reviewer = `rolepod-reviewer` + a `lens:`; the two lenses = `lens: spec` + `lens: standards`; a Standard / Full R2 with no plan or spec → the standards lens only.
-- The brief's Reviewers or `Review:` line wins; none → `../write-plan/scripts/plan-lint.sh --review-set --tier <R2|R3|R4> [--match <perf,ui,arch>]`. A high-risk path in the unreviewed diff → R4 regardless:
+- The brief's Reviewers or `Review:` line wins (`workflow.review` = `pr` → a user's direct ask to review a diff still runs here); none → `../write-plan/scripts/plan-lint.sh --review-set --tier <R2|R3|R4> [--match <perf,ui,arch>]`. A high-risk path in the unreviewed diff → R4 regardless:
 
 {{INCLUDE: core/fragments/risk-paths.md}}
 
