@@ -5,7 +5,7 @@ Once the goal, user and scope are settled, ask every ready question in the round
 ## Question types
 
 ### Outcome
-What does success look like in one sentence? What breaks if this is not built?
+What does success look like in one sentence? What breaks if this is not built? What would an expert in this field do here that nobody asked for — in scope, or out?
 
 ### Domain term
 A word the spec depends on ("account", "cancel", "member") with more than one live reading that changes behavior: read the repo's existing `CONTEXT.md` first (a `CONTEXT-MAP.md` at the root lists several contexts and where each `CONTEXT.md` lives — pick the one the topic belongs to, ask when unclear), propose a definition with a boundary example, check it against the code, and ask only the part the user must decide. A term used by this feature alone gets one line in the spec — no new glossary file.

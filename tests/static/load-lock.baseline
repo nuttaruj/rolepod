@@ -103,7 +103,14 @@ reviewer	skills/adversarial-review/SKILL.md	6691
 reviewer	skills/review-code/SKILL.md	11437
 reviewer	skills/review-security/SKILL.md	8053
 scout	agents/rolepod-scout.md	6689
-note	lead	session-path	73838	host thread rule in four skills; workflow.review = pr rule and the review-now offer
+note	lead	session-path	74581	host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules
+note	lead	skills/check-work/SKILL.md	5995	a measured number: alternating runs, median and range
+note	lead	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
+note	owner	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
+note	lead	skills/write-plan/SKILL.md	10826	a state-changing task says what a second run does
+note	lead	skills/write-spec/SKILL.md	11813	one owner per state between close approaches
+note	lead	skills/write-spec/references/question-bank.md	4599	the expert question in Outcome
+note	reviewer	skills/adversarial-review/SKILL.md	6811	a finding carries the command that shows the failure
 note	lead	skills/convening-code-review/SKILL.md	12430	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule
 note	lead	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
 note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause

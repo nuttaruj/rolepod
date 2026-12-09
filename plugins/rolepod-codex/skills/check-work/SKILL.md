@@ -34,6 +34,7 @@ Done when: every claim has a command and proof line from this turn, or a matchin
 ### 3. Guard against a false green
 
 - **Flip the assertion** — flip `==` to `!=` in your head; still passes → too weak, assert the exact value.
+- **A measured number** (faster, smaller, cheaper) — each side run at least 5 times, alternating, both built and configured as production runs them; report the median and the range, and count errors. A gap inside the run-to-run range is no difference. A part that takes 10% of the run saves at most 10%: name the share of the path a user waits on.
 - **Wording trip wires** — "should pass", "looks right", "Done!" before the run → stop and run it first.
 - **False equivalences** — linter clean ≠ build passes ≠ tests pass ≠ requirements met ≠ an agent's COMPLETED; "it compiled" is not runtime evidence.
 - **Attribution** — "the user approved X" traces to a message stating X; a general "go ahead" authorizes nothing it did not name.

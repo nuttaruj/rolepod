@@ -29,6 +29,7 @@ Done when: every path is concrete and read.
 - Inside a slice, the migration and the public-API contract change land first; either becomes its own task only when several slices depend on it.
 - A wide refactor with no safe single-commit path → expand → migrate → contract: add the new shape beside the old, move the callers, then remove the old.
 - A slice carrying a major unknown (new integration, unproven assumption) goes first — fail fast.
+- A task that changes state outside the working tree (a migration, a data fix, a job, a script with side effects) → its Change says what a second run does and what a run stopped halfway leaves behind; a step works from the state it finds, never from what the last run meant to do.
 - A task that guards, gates or restores (a security surface) → a **threat-model** task first, whose attack list is what that surface's reviewers verify against.
 
 A task is the smallest unit worth its own review gate: split only where a reviewer could reject one part and approve the other, or at a second full-depth layer (template Owner); the setup, config, render, pin and docs steps it needs are its checkbox steps, and a whole change that fits one fresh context is one task.
