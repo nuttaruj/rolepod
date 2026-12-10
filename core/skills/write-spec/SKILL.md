@@ -50,7 +50,7 @@ Done when: the frontier is empty and no `rolepod-scout` is still out.
 
 A real design choice → 2-3 approaches, one per **lens** so they differ for real: **minimal** (smallest diff, maximum reuse) · **clean** (the boundary a maintainer would want, more files) · **pragmatic** (the seam between).
 Each with trade-offs (complexity, blast radius, reversibility, cost); recommend one. Between close options, prefer the one where each piece of state has one owner and each task has one way to do it.
-The clean lens names what minimal costs later (Rejected approaches records it); minimal already the clean boundary → one design and what the clean lens checked; never invent an alternative.
+The clean lens asks what would be built had this requirement been there from the start, and names what minimal costs later (Rejected approaches records it); minimal already the clean boundary → one design and what the clean lens checked; never invent an alternative.
 The approach adds or changes a DB table / migration, a public API contract, or a module boundary → ONE `rolepod-builder` dispatch with `domain: architecture`, on a strong-class model, drafts the lenses and returns them inline, no receipt; its brief names the absolute path of `references/approaches.md`; no file → the Lead drafts them. An ADR → `references/approaches.md`; no file → only when it is hard to reverse, surprising without context and a real trade-off.
 The user declines every approach → stop; report the block.
 

@@ -12,6 +12,11 @@ The brief names one audience: `dev`, `user` or `prospect`. None named, or it con
 
 Path to audience when the brief names none: `README*`, `CONTRIBUTING*`, `CHANGELOG*`, `docs/**` → `dev`; `help/**`, `faq/**`, `onboarding/**`, in-app strings, lifecycle email → `user`; `marketing/**`, `landing/**`, `blog/**`, `ads/**` → `prospect`. Several globs match or none → the audience is unset.
 
+## Shape
+
+- A `dev` document does one job: a tutorial (learn by doing), a how-to (steps to a goal), a reference (facts to look up) or an explanation (why it is so). Two jobs → two documents and a link.
+- Cut a sentence that could sit unchanged in another project's docs: name the mechanism, the number or the path.
+
 ## Stops
 
 - Facts come from the spec, the code or real support tickets, never memory; every claim points at something you read in this run.

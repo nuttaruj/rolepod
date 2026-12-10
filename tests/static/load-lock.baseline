@@ -103,14 +103,19 @@ reviewer	skills/adversarial-review/SKILL.md	6691
 reviewer	skills/review-code/SKILL.md	11437
 reviewer	skills/review-security/SKILL.md	8053
 scout	agents/rolepod-scout.md	6689
-note	lead	session-path	74581	host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules
+note	lead	session-path	74658	host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules; the clean lens question
 note	lead	skills/check-work/SKILL.md	5995	a measured number: alternating runs, median and range
 note	lead	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
 note	owner	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
 note	lead	skills/write-plan/SKILL.md	10826	a state-changing task says what a second run does
-note	lead	skills/write-spec/SKILL.md	11813	one owner per state between close approaches
+note	lead	skills/write-spec/SKILL.md	11890	one owner per state between close approaches; the clean lens question
 note	lead	skills/write-spec/references/question-bank.md	4599	the expert question in Outcome
-note	reviewer	skills/adversarial-review/SKILL.md	6811	a finding carries the command that shows the failure
+note	reviewer	skills/adversarial-review/SKILL.md	6924	a finding carries the command that shows the failure; trace the one safety fact first
+note	lead	skills/review-code/SKILL.md	11651	readers a symbol search misses
+note	reviewer	skills/review-code/SKILL.md	11651	readers a symbol search misses
+note	lead	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
+note	owner	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
+note	owner	skills/simplify-code/SKILL.md	8191	rule-guarding comment and wide state rows
 note	lead	skills/convening-code-review/SKILL.md	12430	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule
 note	lead	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
 note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause
@@ -118,8 +123,8 @@ note	lead	skills/using-rolepod/references/model-tiers.md	9448	team-host peer age
 note	lead	standing	19238	using-rolepod team-host fallback; host thread; workflow.review = pr clause
 note	owner	code-writer-own	22528	implement-plan own-branch commit rule; workflow.review = pr clause
 note	owner	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
-note	review-round	lite-r4-round1	47178	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule
-note	review-round	standard-r4-round1	72605	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule
+note	review-round	lite-r4-round1	47606	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers
+note	review-round	standard-r4-round1	73247	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact
 note	lead	skills/coordinating-parallel-tracks/SKILL.md	9128	host thread worktree and plan-file rule
 note	lead	skills/finish-work/SKILL.md	14477	workflow.review = pr rule, menu clause and the review-now offer
 note	lead	skills/orchestrating-plans/SKILL.md	10774	workflow.review = pr: no track-end or final branch round

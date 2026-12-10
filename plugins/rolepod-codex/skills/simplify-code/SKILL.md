@@ -37,6 +37,8 @@ Done when: the suite is green and recorded as the Baseline.
 | Same 5-line pattern in 3+ files | Extract to one source of truth |
 | Backwards-compat shim for code nobody calls | Delete the shim |
 | Comment that restates what the code does | Delete the comment |
+| Comment that guards a rule (`do not remove`, `keep in sync with`) | Encode the rule as a type, test or lint check when one is cheap, then delete the comment; none cheap → keep it |
+| State wider than its use (a field one method reads, module state one function owns, a copy kept in sync) | Narrow it: a return over a mutation, a local over a field; derive the value instead of syncing it |
 | Wrapper that only forwards calls (delete it → complexity vanishes) | Inline; a pure pass-through earns nothing |
 
 Other red flags: a plugin point with no plugin · a split of a file under 500 lines · "might need later" · "best practice" · "already started". None proves the code is needed → propose the cut; step 3 decides.
