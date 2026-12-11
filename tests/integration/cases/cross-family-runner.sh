@@ -67,13 +67,13 @@ printf '%s | %s | BRAIN=%s | STDIN=%s | BUDGET=%s | ATT=%s | RAW=%s\n' "$2" "\$(
 rmdir "$FIX/log.lock"
 if [ "\$1" = "models" ]; then printf '%s\n' "\${CURSOR_MODELS_OUT:-auto - Auto (current, default)}"; exit 0; fi
 mode=\$(eval "printf '%s' \"\\\${STUB_$2:-ok}\"")
-[ -n "\${XFAM_STAMP:-}" ] && { echo "S $2" >> "\$XFAM_STAMP"; sleep 3; echo "E $2" >> "\$XFAM_STAMP"; }   # overlap probe: start/end order, no clock
+[ -n "\${XFAM_STAMP:-}" ] && { echo "S $2" >> "\$XFAM_STAMP"; sleep 2; echo "E $2" >> "\$XFAM_STAMP"; }   # overlap probe: start/end order, no clock
 case "\$mode" in
   fail) echo "auth error" >&2; exit 1 ;;
   empty) exit 0 ;;
   hang) sleep 30 & echo \$! > "$FIX/grandchild.\$\$"; wait; exit 0 ;;
   short) printf 'LGTM %s\n' "\$(head -c 300 /dev/zero | tr '\\0' 'y')"; exit 0 ;;
-  slow) sleep 4 ;;
+  slow) sleep 3 ;;
   trickle) for _i in 1 2 3 4 5 6; do echo "working \$_i"; sleep 1; done ;;   # keeps printing: alive under stall=3
   partial) printf 'PARTIAL — budget nearly spent. Findings so far: %s\n' "\$(head -c 600 /dev/zero | tr '\\0' p)"; exit 0 ;;
   rejected) printf 'Findings: %s\nVERDICT: REJECTED\n' "\$(head -c 600 /dev/zero | tr '\\0' r)"; exit 0 ;;
@@ -407,7 +407,8 @@ setpool_over 'codex\nagy\n'
 : > "$LOG"; : > .rolepod/evidence/phase-log.jsonl
 s=$(date +%s); rc=0; out=$(STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --timeout 3 2>/dev/null) || rc=$?; secs=$(( $(date +%s) - s ))
 check "hung CLI is killed at --timeout and the next member answers (took ${secs}s, exit $rc)" "[ $rc -eq 0 ] && [ $secs -lt 20 ] && grep -q '\"cli\":\"codex\".*\"reason\":\"timeout 3s' .rolepod/evidence/phase-log.jsonl && grep -q '^agy |' '$LOG'"
-gc=$(cat "$FIX"/grandchild.* 2>/dev/null | head -1); sleep 1
+gc=$(cat "$FIX"/grandchild.* 2>/dev/null | head -1)
+_w=0; while [ -n "$gc" ] && kill -0 "$gc" 2>/dev/null && [ $_w -lt 50 ]; do _w=$((_w+1)); sleep 0.1; done   # poll for the grandchild's death (≤5 s), no fixed sleep
 check "…and the hung CLI's grandchild (sleep 30) is dead too — no process leak (pgid kill)" "[ -n \"$gc\" ] && ! kill -0 \"$gc\" 2>/dev/null"
 restorepool
 
@@ -641,9 +642,10 @@ rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kind consult --brief brief.md --lead cl
 check "a consult during a running review is not stacked → runs" "[ $rc -eq 0 ]"
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --collect "$j1" --timeout 30 2>/dev/null) || rc=$?
 check "job collected" "[ $rc -eq 0 ]"
-: > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
+rm -f "$FIX"/grandchild.* 2>/dev/null; : > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=hang bash"$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
 j3=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
-sleep 1; rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "$j3" 2>/dev/null) || rc=$?
+_w=0; until ls "$FIX"/grandchild.* >/dev/null 2>&1 || [ $_w -ge 50 ]; do _w=$((_w+1)); sleep 0.1; done   # poll until the hung stub has started its grandchild (≤5 s), no fixed sleep
+rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "$j3" 2>/dev/null) || rc=$?
 check "--kill stops a running job: status 137, and a new review is no longer stacked" "[ $rc -eq 0 ] && [ \"\$(cat '$SQ/.rolepod/evidence/external/jobs/$j3/status')\" = 137 ] && ! (cd '$SQ' && bash '$RUNNER' --kind review --brief brief.md --lead claude 2>&1 | grep -q 'refused stacked')"
 rm -f "$FIX"/grandchild.* 2>/dev/null
 cd "$REPO"
