@@ -19,4 +19,4 @@ not retry until it passes.
 - Race → wait on the actual condition, never a fixed `sleep`.
 - Time → inject a fixed clock.
 
-Never "fix" a flake by adding a retry — that hides the bug, it does not solve it.
+Never "fix" a flake by adding a retry or a longer timeout — that hides the bug, it does not solve it.

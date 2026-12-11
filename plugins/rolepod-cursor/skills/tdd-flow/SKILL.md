@@ -43,6 +43,11 @@ Done when: the agreed seam is stated with the interface contents the test will a
 - Modifying an existing test on the way to green (a loosened assertion, a raised tolerance, a deleted case, skip / only, an absorbed snapshot) is a finding until justified.
 - One test per shared rule at the rule's owner, plus at most one smoke per call site that has wiring of its own.
 - Dates and times derive from one frozen `now`, never a literal calendar date or the real clock.
+- A test calls the code (a function, a component, an endpoint, a command) and asserts what it returns or changes; a test that reads a source file and matches its text with a string or regex is a finding. A rule about the code's shape (a banned import, a required call) goes in a lint rule or the typecheck.
+- Tests live in the file of the module or feature they cover, named for it, never for a round of work (`batch5`, `phase-2`, `task-07`): find that module's test file and add to it; a new file only when none exists.
+- A test that serves one job only (a parity check against the old code during a refactor, a migration test already run in production) is deleted in the change that ends the job.
+- A test runs in a fresh clone with no git history, on any machine: no `git log` or blame, no absolute or home path, no tool or service the repo's setup does not provide.
+- A slow test gets its cause found and fixed (setup repeated per case, a heavy import, a real sleep or network call); a longer timeout is never the fix.
 
 Done when: the test exists at the seam and asserts the exact expected value.
 
