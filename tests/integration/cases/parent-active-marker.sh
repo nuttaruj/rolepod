@@ -30,10 +30,8 @@ decode_ctx() { python3 -c 'import json,sys
 try: print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])
 except Exception: print("")'; }
 
-# Static: agy has no behavior case of its own here (its own antigravity-adapter
-# case covers its hooks elsewhere) so its marker write stays a string pin;
-# every other CLI's write is proven by its own behavior case.
-check "antigravity session-start writes marker" "grep -q 'parent-active' adapters/antigravity/hooks/session-start.sh"
+# Every other CLI's marker write is proven by its own behavior case (agy:
+# antigravity-adapter runs its session-start hook and checks the marker).
 
 # Functional: session-lifecycle.sh --lock is the sole owner of the marker
 # write (v2.180.4 — the loader used to write it too on the CLAUDE_PROJECT_DIR-

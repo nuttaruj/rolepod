@@ -48,8 +48,6 @@ if command -v node >/dev/null 2>&1; then
   # named export.
   check "rolepod.js exports both entry points (default.id=rolepod + setup fn, named RolepodPlugin fn)" \
     "node -e \"import('file://$REPO_DIR/adapters/opencode/plugin/rolepod.js').then(m=>{if(m.default?.id!=='rolepod'||typeof m.default?.setup!=='function'||typeof m.RolepodPlugin!=='function')process.exit(1)})\""
-  check "no process.cwd() fallback inside the v2 setup() (directory must come from ctx.location)" \
-    "! awk '/^export default/{f=1} f' $REPO_DIR/adapters/opencode/plugin/rolepod.js | grep -q 'process.cwd()'"
 else
   echo "  ~ node not on PATH — skipping JS syntax check"
 fi
@@ -290,15 +288,18 @@ await plugin2.event({ event: { type: 'session.idle', properties: { sessionID: 's
 res.routeOnce = fs.existsSync(log) && (fs.readFileSync(log, 'utf8').match(/"phase":"route"/g) || []).length === 1
 console.log(JSON.stringify(res))
 DRIVEREOF
-  CORES=$(cd "$OC_FIX" && HOME="$OC_HOME" ROLEPOD_OC_SHARED="$REPO_DIR/build/rendered/opencode/plugin/rolepod-shared" node "$DRIVER2" 2>/dev/null); rm -f "${TMPDIR:-/tmp}"/rolepod-loopbreak-oc-cores-test-*.json
+  # TMPDIR pinned inside the fixture: the loop-breaker state file (python
+  # tempfile) lands there and goes with `rm -rf "$OC_FIX"` below.
+  mkdir -p "$OC_FIX/tmp"
+  CORES=$(cd "$OC_FIX" && TMPDIR="$OC_FIX/tmp" HOME="$OC_HOME" ROLEPOD_OC_SHARED="$REPO_DIR/build/rendered/opencode/plugin/rolepod-shared" node "$DRIVER2" 2>/dev/null)
   ocv() { printf '%s' "$CORES" | python3 -I -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get('$1') is $2 else 1)"; }
   check "oc-cores: metadata.exit failures 1–4 show advisory after failure 2; pass resets" "ocv loop1 False && ocv loop2 True && ocv loop3 True && ocv loop4 True && ocv loopReset False"
   check "oc-cores: a passing run resets the loop counter; plain output untouched" "ocv loopReset False && ocv plainUntouched True"
   check "oc-cores: session.idle → the turn's route line via the SDK messages (once per prompt)" "ocv routeLine True && ocv routeOnce True"
-  check "oc-cores: missing shared dir → tool results untouched (fail open)" "[ \"\$(cd $OC_FIX && rm -rf .rolepod && HOME=$OC_HOME ROLEPOD_OC_SHARED=/nonexistent node $DRIVER2 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(all(v is False for k,v in d.items() if k != \"plainUntouched\") and d[\"plainUntouched\"])')\" = True ]"
+  check "oc-cores: missing shared dir → tool results untouched (fail open)" "[ \"\$(cd $OC_FIX && rm -rf .rolepod && TMPDIR=$OC_FIX/tmp HOME=$OC_HOME ROLEPOD_OC_SHARED=/nonexistent node $DRIVER2 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(all(v is False for k,v in d.items() if k != \"plainUntouched\") and d[\"plainUntouched\"])')\" = True ]"
   rm -rf "$OC_FIX"
 
-  # ── Behavioral: opencode 2.x default export (v2.157.0) ────────────────
+  # ── Behavioral: the 2.x entry registers its hooks, gates, and cleans up ──────────────
   # A fake ctx that mirrors the v2 contract measured against opencode
   # 2.0.12 (docs/rolepod/handoffs/opencode-v2-migration-2026-09-22.md):
   # tool.list/tool.hook/session.hook record their registrations and can

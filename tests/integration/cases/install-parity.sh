@@ -259,8 +259,8 @@ if HOME="$FAKE_HOME" ./install.sh --target=codex --force > "$TMP/codex-global.lo
   FX="$TMP/codex-prefix-fx"; mkdir -p "$FX/agents"
   printf 'name = "x"\n' > "$FX/agents/rolepod-x.toml"; printf 'name = "y"\n' > "$FX/agents/y.toml"
   (
-    step() { :; }; ok() { :; }; DRY_RUN=0; REPO_DIR="$REPO_DIR"; RENDERED_CODEX_DIR="$FX"
-    eval "$(sed -n '/^install_codex_agents() {/,/^}/p' "${ROLEPOD_INSTALL_SRC:-$REPO_DIR/install.sh}")"
+    source "${ROLEPOD_INSTALL_SRC:-$REPO_DIR/install.sh}"
+    RENDERED_CODEX_DIR="$FX"
     install_codex_agents "$FX/dest"
   ) >/dev/null 2>&1
   if [ -f "$FX/dest/rolepod-x.toml" ] && [ -f "$FX/dest/rolepod-y.toml" ] && [ ! -e "$FX/dest/rolepod-rolepod-x.toml" ]; then

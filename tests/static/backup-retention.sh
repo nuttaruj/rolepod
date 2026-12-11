@@ -11,7 +11,7 @@
 # delete the rest, leave non-matching siblings alone, count both dirs and
 # files, and write nothing under --dry-run.
 #
-# Extracts the real function from install.sh — no fixture copy to drift.
+# Sources the real install.sh — no fixture copy to drift.
 # Wired into `make test-static`.
 set -uo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,18 +20,17 @@ fail=0
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# Extract prune_backups + the helpers it calls, so the test exercises the
-# shipped implementation rather than a copy.
-{
-  echo 'DRY_RUN=${DRY_RUN:-0}'
-  sed -n '/^BACKUP_KEEP=/p' "$REPO_DIR/install.sh"
-  echo 'dry()  { echo "DRY: $*"; }'
-  echo 'warn() { echo "WARN: $*"; }'
-  sed -n '/^prune_backups() {/,/^}/p' "$REPO_DIR/install.sh"
-} > "$tmp/lib.sh"
+# Source the real install.sh (its source guard stops before the install runs),
+# then make dry/warn plain text and let a case pick DRY_RUN.
+cat > "$tmp/lib.sh" <<EOF
+source '$REPO_DIR/install.sh'
+DRY_RUN=\${TEST_DRY_RUN:-0}
+dry()  { echo "DRY: \$*"; }
+warn() { echo "WARN: \$*"; }
+EOF
 
-grep -q '^prune_backups() {' "$tmp/lib.sh" || {
-  echo "  ✗ prune_backups not found in install.sh"; exit 1; }
+bash -c "source '$tmp/lib.sh'; declare -F prune_backups" >/dev/null 2>&1 || {
+  echo "  ✗ prune_backups not found after sourcing install.sh"; exit 1; }
 # remaining <dir> <prefix> → matching entry names, newest first
 remaining() { find "$1" -maxdepth 1 -mindepth 1 -name "$2*" | sed "s|^$1/||" | sort -r | tr '\n' ' '; }
 
@@ -71,7 +70,7 @@ echo "── dry-run writes nothing ──"
 E="$tmp/dryrun"; mkdir -p "$E"
 for st in 20260801-090000 20260802-090000 20260803-090000 20260804-090000 20260805-090000; do
   mkdir -p "$E/rolepod-$st"; done
-OUT=$(bash -c "DRY_RUN=1; source '$tmp/lib.sh'; prune_backups '$E/rolepod-'" 2>&1)
+OUT=$(bash -c "TEST_DRY_RUN=1; source '$tmp/lib.sh'; prune_backups '$E/rolepod-'" 2>&1)
 N=$(find "$E" -maxdepth 1 -mindepth 1 -type d | wc -l | tr -d ' ')
 if [ "$N" -eq 5 ]; then echo "  ✓ dry-run deleted 0 of 5"
 else echo "  ✗ dry-run deleted $((5 - N))"; fail=$((fail+1)); fi

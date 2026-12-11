@@ -26,15 +26,15 @@ mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }  # GNU first: on Lin
 check "plugin bundles 4 agents + the AGENTS.md block" \
   "[ \$(ls '$PLUGIN'/agents/rolepod-*.toml | wc -l) -eq 4 ] && [ -s '$PLUGIN/agents/AGENTS.rolepod.md' ]"
 check "plugin bundle has no rolepod-rolepod-*.toml (A14)" "[ -z \"\$(ls '$PLUGIN'/agents | grep '^rolepod-rolepod-')\" ]"
-# render.sh's bundle copy loop on a fixture out_dir (ROLEPOD_RENDER_SRC lets a
-# red proof point at an older render.sh)
+# render.sh's real bundle copy function on a fixture out_dir (sourced, so the
+# render itself does not run; ROLEPOD_RENDER_SRC lets a red proof point at an
+# older render.sh)
 RX="$FIX/render-fx"; mkdir -p "$RX/agents"
 printf 'name = "x"\n' > "$RX/agents/rolepod-x.toml"; printf 'name = "y"\n' > "$RX/agents/y.toml"
-render_copy_loop() {
-  local out_dir="$RX" plugin_dst="$RX/plugin"
-  eval "$(sed -n '/^  mkdir -p "\$plugin_dst\/agents"$/,/^  done$/p' "${ROLEPOD_RENDER_SRC:-$REPO_DIR/build/render.sh}")"
-}
-render_copy_loop >/dev/null 2>&1 || true
+(
+  source "${ROLEPOD_RENDER_SRC:-$REPO_DIR/build/render.sh}"
+  copy_codex_agents "$RX" "$RX/plugin"
+) >/dev/null 2>&1 || true
 check "render bundle: rolepod-x.toml keeps its name, y.toml gets the prefix" \
   "[ -f '$RX/plugin/agents/rolepod-x.toml' ] && [ -f '$RX/plugin/agents/rolepod-y.toml' ] && [ ! -e '$RX/plugin/agents/rolepod-rolepod-x.toml' ]"
 check "plugin version resolved" "[ -n '$VER' ]"
