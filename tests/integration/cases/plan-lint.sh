@@ -85,8 +85,9 @@ fi
 
 # ── write-plan's scripts/plan-lint.sh — ownership completeness on parallel plans ─────
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+cd "$REPO_DIR"  # --brief resolves its project root from the cwd
 # The base checkout (main worktree root) --brief names for receipts: same from a worktree or the base.
-BASE_ROOT="$(cd "$(git -C "$REPO_DIR" rev-parse --git-common-dir)/.." && pwd -P)"
+BASE_ROOT="$(cd "$REPO_DIR" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
 LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint.sh}"
 cat > "$TMP/par-plan.md" <<'EOF'
 # Par Plan
@@ -352,9 +353,9 @@ OUT=$(bash "$LINT" "$TMP/asides-cycle.md" 2>&1) && RC=0 || RC=$?
   && echo "  ✓ plan-lint.sh catches a Blocked-by cycle hidden behind asides" \
   || { echo "  ✗ plan-lint.sh missed a cycle behind asides: $OUT"; fail=$((fail+1)); }
 
-# An em-dash aside with no parens ("Task 3 — landed earlier") must
-# resolve to {3} only — the per-aside paren strip does nothing here, so the
-# version numbers after the dash must not be read as Tasks 2/90/0.
+# A Blocked-by value with an em-dash aside and no parens ("Task 3 — landed in
+# v2.90.0") resolves to Task 3 only: the digits in the aside must not be read
+# as Tasks 2, 90 or 0.
 cat > "$TMP/em-dash-aside.md" <<'EOF'
 # Em Dash Aside Plan
 ### Task 1: a
@@ -624,15 +625,15 @@ None.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/tpl-shape.md" 2>&1) || RC=$?
-TB=$(bash "$LINT" --brief 1 "$TMP/tpl-shape.md" 2>/dev/null)
-if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'every task carries a Command (1/1)' \
+TBRC=0; TB=$(bash "$LINT" --brief 1 "$TMP/tpl-shape.md" 2>&1) || TBRC=$?
+if [ "$RC" -eq 0 ] && [ "$TBRC" -eq 0 ] && echo "$OUT" | grep -q 'every task carries a Command (1/1)' \
   && printf '%s\n' "$TB" | grep -qxF 'the thing works' \
   && printf '%s\n' "$TB" | grep -qxF -- '- src/thing.sh' \
   && printf '%s\n' "$TB" | grep -qxF '`bash tests/thing.sh`' \
   && printf '%s\n' "$TB" | grep -qxF '`bash src/thing.sh`' \
   && printf '%s\n' "$TB" | grep -qxF 'prints nothing'; then
   echo "  ✓ plan-lint.sh passes a task block in the plan-template shape and --brief reads its Delivers, Files, Command, Proof and failing-signal labels"
-else echo "  ✗ plan-lint.sh mishandled a plan-template task block rc=$RC: $OUT"; fail=$((fail+1)); fi
+else echo "  ✗ plan-lint.sh mishandled a plan-template task block rc=$RC brief-rc=$TBRC: $OUT --brief: $TB"; fail=$((fail+1)); fi
 grep -v 'Command:' "$TMP/tpl-shape.md" > "$TMP/tpl-nocmd.md"
 RC=0; OUT=$(bash "$LINT" "$TMP/tpl-nocmd.md" 2>&1) || RC=$?
 if [ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'missing Command: Task 1'; then
@@ -1179,7 +1180,7 @@ else
 fi
 rm -rf "$EX"
 
-# ── --brief Files forbidden (review fix, MAJOR): an entry whose parenthetical
+# ── --brief Files forbidden: an entry whose parenthetical
 # aside itself carries a backtick before any comma or sentence-ending period
 # is NOT an "except ..." clause — it prints bare rather than a fragment cut
 # mid-sentence (real repo line: `plugins/**` and every rendered adapter
@@ -2344,7 +2345,7 @@ else
 fi
 rm -rf "$BN"
 
-# ── --brief Files field (r1 fix, MAJOR): parens are counted only OUTSIDE backtick spans — a route-group path survives ──
+# ── --brief Files field : parens are counted only OUTSIDE backtick spans — a route-group path survives ──
 BP=$(mktemp -d)
 cat > "$BP/plan.md" <<'PLAN'
 # Route Group Plan
@@ -2374,7 +2375,7 @@ else
 fi
 rm -rf "$BP"
 
-# ── --brief Files field (r2 fix, rule 1): a ( opens a note only at the start of the value, after whitespace, or after a comma — a ( right after / or a word char is part of a bare path ──
+# ── --brief Files field : a ( opens a note only at the start of the value, after whitespace, or after a comma — a ( right after / or a word char is part of a bare path ──
 BR=$(mktemp -d)
 cat > "$BR/plan.md" <<'PLAN'
 # Bare Route Group Plan
@@ -2406,7 +2407,7 @@ else
 fi
 rm -rf "$BR"
 
-# ── --brief Files field (r2 fix, rule 1): a ( at the very start of the value, or right after a comma with no space, still opens a note ──
+# ── --brief Files field : a ( at the very start of the value, or right after a comma with no space, still opens a note ──
 BS=$(mktemp -d)
 cat > "$BS/plan.md" <<'PLAN'
 # Note At Start Plan
@@ -2434,7 +2435,7 @@ else
 fi
 rm -rf "$BS"
 
-# ── --brief Files field (r1 fix, rule 2): a backticked note counts as a path only with a slash; a bare token never counts ──
+# ── --brief Files field : a backticked note counts as a path only with a slash; a bare token never counts ──
 BQ=$(mktemp -d)
 cat > "$BQ/plan.md" <<'PLAN'
 # Note Slash Rule Plan
@@ -2551,7 +2552,7 @@ else
 fi
 rm -rf "$BC"
 
-# ── --brief contract labels (r1 fix, rule 3): a multi-task label IS a tag for each task it names — tagfound=1, contributes nothing, and the role fallback never runs for those tasks ──
+# ── --brief contract labels : a multi-task label IS a tag for each task it names — tagfound=1, contributes nothing, and the role fallback never runs for those tasks ──
 BE=$(mktemp -d)
 cat > "$BE/plan.md" <<'PLAN'
 # Multi Task Tagfound Plan
@@ -2609,7 +2610,7 @@ else
 fi
 rm -rf "$BE"
 
-# ── --brief contract labels (r1 fix, rule 3): the role fallback never takes a label tagged for a DIFFERENT single task ──
+# ── --brief contract labels : the role fallback never takes a label tagged for a DIFFERENT single task ──
 BF2=$(mktemp -d)
 cat > "$BF2/plan.md" <<'PLAN'
 # Single Task Role Leak Plan
@@ -2657,7 +2658,7 @@ else
 fi
 rm -rf "$BF2"
 
-# ── --brief contract labels (r1 fix, rule 4): is_multitask covers T1-4, an en dash, and, /, and T1-then-T2 connectors ──
+# ── --brief contract labels : is_multitask covers T1-4, an en dash, and, /, and T1-then-T2 connectors ──
 BG=$(mktemp -d)
 cat > "$BG/plan.md" <<'PLAN'
 # Connector Coverage Plan
@@ -2732,7 +2733,7 @@ else
 fi
 rm -rf "$BCNT"
 
-# ── --brief contract labels (r2 fix, rule 2): tagspan chains every number in a list/range, not just one further number ──
+# ── --brief contract labels : tagspan chains every number in a list/range, not just one further number ──
 # A multi-task label never contributes its own files (by design), so the
 # only way to observe the chain-length bug is a SECOND, bare same-role
 # label in the same contract: a task the multi-task label correctly names
@@ -3148,7 +3149,7 @@ if printf '%s\n' "$OUT_FA_BRIEF" | grep -qF '### Task 9: x' \
 else
   echo "  ✗ plan-lint.sh --brief 1 cut the brief at the fenced content: $OUT_FA_BRIEF"; fail=$((fail+1))
 fi
-# Round-2: the CLOSING fence delimiter itself is printed, and parsing
+# The CLOSING fence delimiter itself is printed, and parsing
 # resumes correctly after it — the real Command field (never swallowed by
 # the fence) still shows as "true".
 if printf '%s\n' "$OUT_FA_BRIEF" | grep -qF -- '```' \
@@ -3157,7 +3158,7 @@ if printf '%s\n' "$OUT_FA_BRIEF" | grep -qF -- '```' \
 else
   echo "  ✗ plan-lint.sh --brief 1 lost the closing fence or the Command after it: $OUT_FA_BRIEF"; fail=$((fail+1))
 fi
-# Round-2: a fenced line never widens Files allowed with a phantom path —
+# A fenced line never widens Files allowed with a phantom path —
 # put the fence right after the Files bullet instead of Change, holding a
 # backticked path that must never surface in Files allowed.
 cat > "$TMP/fence-files.md" <<'EOF'
@@ -3190,7 +3191,7 @@ if printf '%s\n' "$ALLOWED_FF" | grep -qF -- '- app/real.rb' \
 else
   echo "  ✗ plan-lint.sh --brief 1 leaked a fenced path into Files allowed: $ALLOWED_FF"; fail=$((fail+1))
 fi
-# Round-3 (review round 2, both lenses): a fenced line while Files is the
+# A fenced line while Files is the
 # open field is not a prose field, so it never joins Command (or any other
 # parsed field) either — it lands in its own `## Plan text` section, right
 # after `## Change`, never under `## Command` and never under
@@ -3205,7 +3206,7 @@ else
   echo "  ✗ plan-lint.sh --brief 1 misplaced the fenced line after Files: PLANTEXT=[$PLANTEXT_FF] COMMAND=[$COMMAND_FF]"; fail=$((fail+1))
 fi
 
-# ── Round-3: Files is the LAST field before the next task heading — the
+# ── Fence after the last field: Files is the LAST field before the next task heading — the
 # fenced line right after it still has to print (as '## Plan text'),
 # never silently dropped just because no field follows it in this task.
 cat > "$TMP/fence-files-last.md" <<'EOF'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Static smoke test — Slice 1 of the clean-plugin redesign.
+# Static smoke test — the SessionStart always-on hook.
 #
 # Proves the SessionStart always-on hook works end-to-end:
 #   - hooks/always-on-loader.sh emits valid JSON SessionStart additionalContext

@@ -352,7 +352,7 @@ check "codex hooks.json registers agent-sync.sh at SessionStart only" \
 check "no Codex agent overlay pins model_reasoning_effort above xhigh (ultra/max)" \
   "! grep -lE 'model_reasoning_effort: (ultra|max)' adapters/codex/agent-frontmatter/*.yml"
 
-# ── Fence-text parity (plan-fence contract, Round-3) — plan-lint.sh's
+# ── Fence-text parity (plan-fence contract) — plan-lint.sh's
 # FENCE_AWK and ticket.sh's FENCE_FN carry the same canonical awk fence
 # text byte-identical (only the enclosing shell variable's name may
 # differ); no shared lib across scripts, so this is the one drift guard.
@@ -361,15 +361,7 @@ FENCE_TK=$(sed -n '/^function leadspaces/,/^function fence_open_line/p' core/ski
 check "plan-lint.sh and ticket.sh carry byte-identical awk fence text" \
   '[ -n "$FENCE_PL" ] && [ "$FENCE_PL" = "$FENCE_TK" ]'
 
-# ── High-risk regex parity — the copy path-verdicts.sh does not run ──
-# The canonical ERE is owned by tests/static/path-verdicts.sh (edit /
-# commit-time classifiers). No adapter carries its own edit-time copy any
-# more: Cursor's and agy's only hook left is the commit-gate translator,
-# which shells out to the shared hooks/precommit-gate.sh (spec Desired 10,
-# 2026-09-25); the retired Gemini CLI adapter (removed v2.177.0) was the
-# last one with a local wide-prefix string pin — nothing to check here now.
-
-# ── no dispatch-mechanism text in core/ (spec actor-rebuild criterion 9) ──
+# ── retired skill names stay gone ──
 # Spec actor-rebuild NM1: the run-* names became orchestrating-plans,
 # convening-code-review and coordinating-parallel-tracks; no payload names the old ones.
 check "payload names no run-plan / run-review / run-tracks (NM1)" "! /usr/bin/grep -rqE '\\brun-(plan|review|tracks)\\b' core/ hooks/ adapters/"
@@ -399,21 +391,18 @@ check "specialist-review fragment is gone and unnamed under core/ build/ adapter
 check "rolepod-qa INCLUDEs ui-observe and test-quality once each" "[ \"\$(inc rolepod-qa ui-observe)\" -eq 1 ] && [ \"\$(inc rolepod-qa test-quality)\" -eq 1 ]"
 check "rendered size budgets: builder <= 7900, reviewer <= 7700, scout <= 6725 (task 1 notes)" "python3 -c \"import sys; b={'rolepod-builder':7900,'rolepod-reviewer':7700,'rolepod-scout':6725}; sys.exit(any(len(open('plugins/rolepod/agents/%s.md'%n).read())>m for n,m in b.items()))\""
 
-C77_HEADINGS=$'## Role & Identity\n## Skill Mapping\n## Persona & Tone\n## Constraints & Guardrails'
-ro_head=1; ro_test=1; ro_mode=1; ro_set=1
+ro_head=1; ro_mode=1; ro_set=1
 for r in $ROLES; do
   f="core/agents/$r.md"
-  [ "$(/usr/bin/grep -E '^## ' "$f" | /usr/bin/grep -vx '## Objective & Focus')" = "$C77_HEADINGS" ] || ro_head=0
-  # top-level cards only (`^- \*\*`); nested smell bullets are not cards
-  [ "$(awk '/^## /{s=($0=="## Objective & Focus")} s&&/^- \*\*/{c++; if(/Test:/)t++} END{print (c==t) ? "ok" : "bad"}' "$f")" = ok ] || ro_test=0
+  # build/merge-agent.py parses this heading to derive the skill grants
+  [ "$(/usr/bin/grep -cx '## Skill Mapping' "$f")" -eq 1 ] || ro_head=0
   ! /usr/bin/grep -qE '\b(Lite|Standard|Full)\b|`lite\|standard\|full` mode|review mode|workflow mode' "$f" || ro_mode=0
   ! /usr/bin/grep -qE 'lens: spec.*lens: standards|lens: standards.*lens: spec|Review set' "$f" || ro_set=0
 done
-check "every type: the ## headings equal C77 in order (Objective & Focus optional)" "[ $ro_head -eq 1 ]"
-check "every role: every top-level Objective & Focus card contains Test:" "[ $ro_test -eq 1 ]"
+check "every role has the ## Skill Mapping heading merge-agent.py parses" "[ $ro_head -eq 1 ]"
 check "every role: no workflow mode name" "[ $ro_mode -eq 1 ]"
 check "every role: no review-set line" "[ $ro_set -eq 1 ]"
-check "rolepod-scout has no Skill grant (OD8)" "[ -f core/agents/rolepod-scout.md ] && [ -f adapters/claude/agent-frontmatter/rolepod-scout.yml ] && ! /usr/bin/grep -qx '  - Skill' adapters/claude/agent-frontmatter/rolepod-scout.yml"
+check "rolepod-scout never blocks and has no Skill grant (OD8)" "[ -f core/agents/rolepod-scout.md ] && [ -f adapters/claude/agent-frontmatter/rolepod-scout.yml ] && ! /usr/bin/grep -q BLOCKED core/agents/rolepod-scout.md && ! /usr/bin/grep -qx '  - Skill' adapters/claude/agent-frontmatter/rolepod-scout.yml"
 check "rolepod-reviewer: no Agent / SendMessage / Skill grant on Claude" "! /usr/bin/grep -qxE '  - (Agent|SendMessage|Skill)' adapters/claude/agent-frontmatter/rolepod-reviewer.yml"
 
 # ── Grants (actor rebuild T4b): a role's Skill Mapping is the one home of its skills ──

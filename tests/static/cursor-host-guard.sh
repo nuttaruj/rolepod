@@ -76,7 +76,7 @@ for sh in sh bash; do
 done
 
 # 4. Not Cursor: the script runs with stdin intact — the loader still emits
-#    the always-on payload, and the script's exit status passes through exec.
+#    the always-on payload.
 out=$(printf '%s' "$SESSION_IN" | env -u CURSOR_PROJECT_DIR sh -c "$LOADER_CMD" 2>/dev/null); rc=$?
 case "$out" in
   *'"additionalContext"'*'always-on judgment'*) [ "$rc" -eq 0 ] && pass "no Cursor env: always-on-loader emits the payload (rc 0)" || bad "no Cursor env: loader rc $rc";;

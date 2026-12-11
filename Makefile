@@ -20,7 +20,8 @@
 help:
 	@echo "Rolepod test commands:"
 	@echo "  make test-static                  — bash syntax + JSON/TOML parse + render-clean + lean-surface"
-	@echo "  make test-integration             — structural integration fixtures (slow, local)"
+	@echo "  make lint                         — file-shape checks in tests/lint/ (part of test-static)"
+	@echo "  make test-integration           — structural integration fixtures (slow, local)"
 	@echo "  make test                         — test-static (release gate)"
 	@echo "  make test-all                     — test-static + test-integration"
 	@echo "  make doctor                       — live self-test: hooks fire + deny paths prove out + per-CLI tier"
@@ -83,7 +84,6 @@ lint:
 #   - filesystem skill dirs = 19 (the 18 phase/helper skills + rolepod-stats)
 #   - deepen-codebase / write-prototype disable-model-invocation shape
 #   - no SKILL.md prose line past 600 chars
-#   - every plan task-block label is named in write-plan/SKILL.md
 #   - all 18 skills carry frontmatter name + description
 #   - plugins/ ships only allow-listed extensions, no secret-shaped files
 #   - version manifests: 10 carriers on one 2.x/0.x lockstep pair
