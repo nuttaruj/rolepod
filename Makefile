@@ -9,18 +9,19 @@
 # Rolepod does NOT ship `claude -p` headless behavior tests. The framework
 # targets interactive Claude Code sessions (Define → Plan → Build → Review →
 # Ship), which `-p` single-turn mode does not exercise. Each
-# static/ file runs the real hook or script at its own seam; lean-surface
-# covers the structural invariants a seam test can't (skill count, tier
-# agreement, rendered-bundle shape).
+# static/ file runs the real hook or script at its own seam; tests/lint/
+# holds the file-shape checks (lean-surface covers the structural invariants
+# a seam test can't: skill count, tier agreement, rendered-bundle shape).
 #
 # Each command exits 0 on pass/skip and non-zero only on hard fail.
 
-.PHONY: test test-static test-integration test-all render install doctor help version-bump
+.PHONY: test test-static lint test-integration test-all render install doctor help version-bump
 
 help:
 	@echo "Rolepod test commands:"
 	@echo "  make test-static                  — bash syntax + JSON/TOML parse + render-clean + lean-surface"
-	@echo "  make test-integration             — structural integration fixtures (slow, local)"
+	@echo "  make lint                         — file-shape checks in tests/lint/ (part of test-static)"
+	@echo "  make test-integration           — structural integration fixtures (slow, local)"
 	@echo "  make test                         — test-static (release gate)"
 	@echo "  make test-all                     — test-static + test-integration"
 	@echo "  make doctor                       — live self-test: hooks fire + deny paths prove out + per-CLI tier"
@@ -55,17 +56,12 @@ test-static:
 	@python3 -m json.tool adapters/cursor/.cursor-plugin/marketplace.json >/dev/null && echo "  ✓ cursor marketplace.json"
 	@python3 -m json.tool adapters/cursor/hooks/hooks.json >/dev/null && echo "  ✓ cursor hooks.json"
 	@$(MAKE) -s test-render-clean
-	@bash tests/static/skill-tree-parity.sh
-	@$(MAKE) -s test-lean-surface
+	@$(MAKE) -s lint
 	@bash tests/static/hook-agent-matching.sh
-	@bash tests/static/type-name-sets.sh
 	@bash tests/static/subagent-write-scope.sh
-	@bash tests/static/phase-log-fallback.sh
+	@bash tests/static/precommit-gate-lead-cli.sh
 	@bash tests/static/selfdo-nudge.sh
 	@bash tests/static/backup-retention.sh
-	@bash tests/static/hook-message-lean.sh
-	@bash tests/static/english-only.sh
-	@bash tests/static/agent-turn-cap.sh
 	@bash tests/static/always-on-hook.sh
 	@bash tests/static/push-ref-check.sh
 	@bash tests/static/cursor-host-guard.sh
@@ -74,11 +70,20 @@ test-static:
 	@bash tests/static/load-lock.sh
 	@echo "  → static checks passed"
 
+# lint — file-shape checks (tests/lint/*.sh): skill-tree parity, lean-surface
+# invariants, type-name sets, English-only, agent turn cap, hook message size.
+lint:
+	@bash tests/lint/skill-tree-parity.sh
+	@$(MAKE) -s test-lean-surface
+	@bash tests/lint/type-name-sets.sh
+	@bash tests/lint/hook-message-lean.sh
+	@bash tests/lint/english-only.sh
+	@bash tests/lint/agent-turn-cap.sh
+
 # lean-surface — anti-drift guards that lock in structural invariants:
 #   - filesystem skill dirs = 19 (the 18 phase/helper skills + rolepod-stats)
 #   - deepen-codebase / write-prototype disable-model-invocation shape
 #   - no SKILL.md prose line past 600 chars
-#   - every plan task-block label is named in write-plan/SKILL.md
 #   - all 18 skills carry frontmatter name + description
 #   - plugins/ ships only allow-listed extensions, no secret-shaped files
 #   - version manifests: 10 carriers on one 2.x/0.x lockstep pair
@@ -91,7 +96,7 @@ test-static:
 #   - no Codex agent overlay pins effort above xhigh
 # Wired into test-static so every release gate sees it.
 test-lean-surface:
-	@bash tests/static/lean-surface.sh
+	@bash tests/lint/lean-surface.sh
 
 # render-clean — run the renderer, then:
 #   (a) assert the committed marketplace trees match the generator output.

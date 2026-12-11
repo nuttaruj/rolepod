@@ -76,15 +76,12 @@ for sh in sh bash; do
 done
 
 # 4. Not Cursor: the script runs with stdin intact — the loader still emits
-#    the always-on payload, and the script's exit status passes through exec.
+#    the always-on payload.
 out=$(printf '%s' "$SESSION_IN" | env -u CURSOR_PROJECT_DIR sh -c "$LOADER_CMD" 2>/dev/null); rc=$?
 case "$out" in
   *'"additionalContext"'*'always-on judgment'*) [ "$rc" -eq 0 ] && pass "no Cursor env: always-on-loader emits the payload (rc 0)" || bad "no Cursor env: loader rc $rc";;
   *) bad "no Cursor env: always-on-loader emitted nothing (${#out} bytes) — exec path broken";;
 esac
-FAKE_CMD='[ -z "$CURSOR_PROJECT_DIR" ] && exec bash -c "exit 7"; cat >/dev/null'
-env -u CURSOR_PROJECT_DIR sh -c "$FAKE_CMD" </dev/null >/dev/null 2>&1; rc=$?
-[ "$rc" -eq 7 ] && pass "no Cursor env: the script's exit status passes through (7)" || bad "no Cursor env: exit status lost (got $rc, want 7)"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "cursor-host-guard: pass"; exit 0

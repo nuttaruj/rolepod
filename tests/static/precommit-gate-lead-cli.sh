@@ -2,9 +2,7 @@
 # Behavioral test — precommit-gate's HARD evidence path is Claude-native only
 # (spec Desired 10, 2026-09-25): ROLEPOD_LEAD_CLI unset (real Claude Code
 # never sets it) or "claude" runs the full evidence tally; any other value
-# gets only the private-docs deny, then passes. The old dispatch-proof /
-# edit-ledger "lib-less" fallback this file used to lock is REMOVED — there
-# is no fallback branch left to test.
+# gets only the private-docs deny, then passes.
 #
 # Runs the real hook (hooks/lib/session_state.py sits alongside it, as every
 # real render ships it now) in a throwaway git repo with a staged high-risk
@@ -49,7 +47,7 @@ run() {
   fi
 }
 
-echo "── phase-log-fallback (Claude-only HARD evidence path, spec Desired 10) ──"
+echo "── precommit-gate-lead-cli (Claude-only HARD evidence path, spec Desired 10) ──"
 
 # 1. No ROLEPOD_LEAD_CLI at all (real Claude Code) → full evidence path → deny.
 run "no ROLEPOD_LEAD_CLI (real Claude Code), high-risk diff, 0 evidence → deny" deny ""
@@ -69,8 +67,8 @@ run "ROLEPOD_LEAD_CLI=codex, staged docs/rolepod/ path → still denies" deny "R
 
 echo ""
 if [ $fail -eq 0 ]; then
-  echo "phase-log-fallback: pass"
+  echo "precommit-gate-lead-cli: pass"
   exit 0
 fi
-echo "phase-log-fallback: $fail failure(s)"
+echo "precommit-gate-lead-cli: $fail failure(s)"
 exit 1

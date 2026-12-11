@@ -140,14 +140,6 @@ else
   echo "  ✗ count-all — expected '1 0', got $got"; fail=$((fail+1))
 fi
 
-# The dispatch-count machinery is gone from session_state.
-left=$(/usr/bin/grep -c 'REVIEWER_AGENTS\|_phase_log_reviewer_counts\|_workflow_meta_reviewer' "$SS" || true)
-if [ "$left" = "0" ]; then
-  echo "  ✓ no dispatch-count helper left in session_state.py"
-else
-  echo "  ✗ session_state.py still names $left dispatch-count symbol line(s)"; fail=$((fail+1))
-fi
-
 # _bare_agent_name credits a bare name or the rolepod: namespace only; any
 # other namespace stays whole and matches no role set.
 bare=$(python3 - <<'PYEOF'

@@ -95,6 +95,6 @@ Placeholders belong only in `templates/` and the bad half of an example.
 
 ## Before you commit a skill change
 
-1. `make render && bash tests/static/lean-surface.sh` passes.
+1. `make render && bash tests/lint/lean-surface.sh` passes.
 2. A changed exit, branch or verdict line is probed: `tests/probes/run.sh <case>` puts the rendered skill alone in front of a cheap model and asks what it does next. A wrong answer is a text defect — fix the line.
 3. `bash tests/static/load-lock.sh` passes: a reader may shrink freely; one that grows needs the project owner's note line in `tests/static/load-lock.baseline`.
