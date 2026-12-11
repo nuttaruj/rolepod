@@ -21,7 +21,7 @@ help:
 	@echo "Rolepod test commands:"
 	@echo "  make test-static                  — bash syntax + JSON/TOML parse + render-clean + lean-surface"
 	@echo "  make lint                         — file-shape checks in tests/lint/ (part of test-static)"
-	@echo "  make test-integration           — structural integration fixtures (slow, local)"
+	@echo "  make test-integration             — structural integration fixtures (slow, local)"
 	@echo "  make test                         — test-static (release gate)"
 	@echo "  make test-all                     — test-static + test-integration"
 	@echo "  make doctor                       — live self-test: hooks fire + deny paths prove out + per-CLI tier"
