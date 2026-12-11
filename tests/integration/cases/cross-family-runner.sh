@@ -49,7 +49,9 @@ LOG="$FIX/calls.log"; : > "$LOG"   # unconditional: some sections read $LOG
 
 # Stub: records "<name> | args | BRAIN=<env>" and behaves per $STUB_<NAME>:
 #   ok (default) → prints ~600 bytes of review; fail → exit 1; empty → exit 0
-#   with no output; hang → sleep 30.
+#   with no output; hang → sleep 30; slow → waits for $FIX/release.slow (hold_slow / release_slow).
+hold_slow() { rm -f "$FIX/release.slow"; }      # call before starting a STUB_*=slow job
+release_slow() { : > "$FIX/release.slow"; }     # call when the checks that need the job live are done
 mk_stub() { # $1 binary name, $2 label
   cat > "$BIN/$1" <<EOF
 #!/bin/bash
@@ -73,7 +75,7 @@ case "\$mode" in
   empty) exit 0 ;;
   hang) sleep 30 & echo \$! > "$FIX/grandchild.\$\$"; wait; exit 0 ;;
   short) printf 'LGTM %s\n' "\$(head -c 300 /dev/zero | tr '\\0' 'y')"; exit 0 ;;
-  slow) sleep 2 ;;
+  slow) _s=0; while [ ! -f "$FIX/release.slow" ] && [ \$_s -lt 300 ]; do sleep 0.1; _s=\$((_s+1)); done ;;   # lives until the test touches release.slow (capped 30 s): the test owns the lifetime
   nap) sleep 0.4 ;;
   trickle) for _i in 1 2 3 4 5 6; do echo "working \$_i"; sleep 0.5; done ;;   # keeps printing every 0.5 s for 3 s: alive under stall=2
   partial) printf 'PARTIAL — budget nearly spent. Findings so far: %s\n' "\$(head -c 600 /dev/zero | tr '\\0' p)"; exit 0 ;;
@@ -407,6 +409,7 @@ fi
 if section "cross-family: timeout"; then
 setpool_over 'codex\nagy\n'
 : > "$LOG"; : > .rolepod/evidence/phase-log.jsonl
+rm -f "$FIX"/grandchild.* 2>/dev/null   # a stale marker from an earlier section must not stand in for this run's grandchild
 s=$(date +%s); rc=0; out=$(STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --timeout 3 2>/dev/null) || rc=$?; secs=$(( $(date +%s) - s ))
 check "hung CLI is killed at --timeout and the next member answers (took ${secs}s, exit $rc)" "[ $rc -eq 0 ] && [ $secs -lt 20 ] && grep -q '\"cli\":\"codex\".*\"reason\":\"timeout 3s' .rolepod/evidence/phase-log.jsonl && grep -q '^agy |' '$LOG'"
 gc=$(cat "$FIX"/grandchild.* 2>/dev/null | head -1)
@@ -562,7 +565,7 @@ if section "cross-family: --detach job"; then
 # section having run first to leave it behind.
 setpool_over 'codex\nagy\n'
 : > "$LOG"; : > .rolepod/evidence/phase-log.jsonl
-s=$(date +%s); rc=0; out=$(STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --attach diff.patch --lead claude --detach 2>/dev/null) || rc=$?; secs=$(( $(date +%s) - s ))
+hold_slow; s=$(date +%s); rc=0; out=$(STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --attach diff.patch --lead claude --detach 2>/dev/null) || rc=$?; secs=$(( $(date +%s) - s ))
 jid=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 check "--detach returns at once (${secs}s) with a job id + members + budgets (both members the detached review cap 7200 — the stall detector, not the cap, ends a dead member)" \
   "[ $rc -eq 0 ] && [ $secs -lt 3 ] && [ -n \"$jid\" ] && printf '%s' \"\$out\" | grep -q 'members=codex agy' && printf '%s' \"\$out\" | grep -q 'budgets=codex=7200s agy=7200s'"
@@ -571,6 +574,7 @@ out=$(bash "$RUNNER" --jobs)
 check "--jobs lists the job as running" "printf '%s' \"\$out\" | grep -q \"$jid *running\""
 rc=0; out=$(bash "$RUNNER" --collect "$jid" --timeout 1 2>/dev/null) || rc=$?
 check "--collect with a short wait → exit 6 'still running'" "[ $rc -eq 6 ] && printf '%s' \"\$out\" | grep -q 'still running'"
+release_slow
 rc=0; out=$(bash "$RUNNER" --collect "$jid" --timeout 30 2>/dev/null) || rc=$?
 check "--collect waits for the job → prints the review + receipt, exit 0; the child anchored the review line + raw file" \
   "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM ok kind=review cli=codex' && grep -q '\"phase\":\"review\",\"reviewer\":\"external\".*\"cli\":\"codex\"' .rolepod/evidence/phase-log.jsonl && [ -f .rolepod/evidence/external/jobs/$jid/status ] && [ \"\$(cat .rolepod/evidence/external/jobs/$jid/status)\" = 0 ]"
@@ -586,9 +590,10 @@ check "detached chain falls through on its own: codex fails → agy answers insi
 # the job snapshots the pool it was started with — editing / deleting the
 # config afterwards must not change (or kill) a running job
 : > "$LOG"; : > .rolepod/evidence/phase-log.jsonl
-rc=0; out=$(STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
+hold_slow; rc=0; out=$(STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
 jid3=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 droppool
+release_slow
 rc=0; out=$(bash "$RUNNER" --collect "$jid3" --timeout 30 2>/dev/null) || rc=$?
 check "config deleted right after --detach → the job still runs on its snapshot and anchors (no exit-5 surprise)" \
   "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM ok kind=review cli=codex' && [ -f .rolepod/evidence/external/jobs/$jid3/cross-family ]"
@@ -635,21 +640,31 @@ fi
 if section "cross-family: stacking / --kill"; then
 SQ="$FIX/stack"; mkdir -p "$SQ/.rolepod"; printf 'brief\n' > "$SQ/brief.md"
 ( cd "$SQ" && git init -q . && git config user.email t@t && git config user.name t && printf 'a\nb\nc\n' > f.txt && git add f.txt && git commit -qm init && printf 'a\nB\nc\n' > f.txt && git diff HEAD > "$FIX/sq-r1.patch" )
-: > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --attach "$FIX/sq-r1.patch" --lead claude --detach 2>/dev/null) || rc=$?
+hold_slow; : > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --attach "$FIX/sq-r1.patch" --lead claude --detach 2>/dev/null) || rc=$?
 j1=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 check "detached review job started" "[ $rc -eq 0 ] && [ -n \"$j1\" ] && [ -f '$SQ/.rolepod/evidence/external/jobs/$j1/started' ]"
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kind review --brief brief.md --lead claude 2>/dev/null) || rc=$?
 check "second review while the first runs → refused exit 8, names the job + --collect" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -q \"refused stacked — review job $j1\" && printf '%s' \"\$out\" | grep -q -- \"--collect $j1\""
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kind consult --brief brief.md --lead claude 2>/dev/null) || rc=$?
 check "a consult during a running review is not stacked → runs" "[ $rc -eq 0 ]"
+release_slow
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --collect "$j1" --timeout 30 2>/dev/null) || rc=$?
 check "job collected" "[ $rc -eq 0 ]"
 rm -f "$FIX"/grandchild.* 2>/dev/null; : > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
 j3=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 _w=0; until ls "$FIX"/grandchild.* >/dev/null 2>&1 || [ $_w -ge 50 ]; do _w=$((_w+1)); sleep 0.1; done   # poll until the hung stub has started its grandchild (≤5 s), no fixed sleep
+gc3=$(cat "$FIX"/grandchild.* 2>/dev/null | head -1)
+pid3=$(cat "$SQ/.rolepod/evidence/external/jobs/$j3/pid" 2>/dev/null)
+check "the hung job to kill is real: job id, runner pid and the stub's grandchild all live" "[ -n \"$j3\" ] && [ -n \"$gc3\" ] && [ -n \"$pid3\" ] && kill -0 \"$gc3\" 2>/dev/null && kill -0 \"$pid3\" 2>/dev/null"
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "$j3" 2>/dev/null) || rc=$?
+_w=0; while { kill -0 "$gc3" 2>/dev/null || kill -0 -- "-$pid3" 2>/dev/null; } && [ $_w -lt 50 ]; do _w=$((_w+1)); sleep 0.1; done   # poll for the group + grandchild to go (≤5 s)
 check "--kill stops a running job: status 137, and a new review is no longer stacked" "[ $rc -eq 0 ] && [ \"\$(cat '$SQ/.rolepod/evidence/external/jobs/$j3/status')\" = 137 ] && ! (cd '$SQ' && bash '$RUNNER' --kind review --brief brief.md --lead claude 2>&1 | grep -q 'refused stacked')"
+check "…and the job's process group and the stub's grandchild are really gone" "! kill -0 \"$gc3\" 2>/dev/null && ! kill -0 -- \"-$pid3\" 2>/dev/null"
 rm -f "$FIX"/grandchild.* 2>/dev/null
+rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "" 2>&1) || rc=$?
+check "--kill with an empty job id → usage error exit 2, and no status file lands in the jobs dir" "[ $rc -eq 2 ] && [ ! -e '$SQ/.rolepod/evidence/external/jobs/status' ]"
+rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill ".." 2>&1) || rc=$?
+check "--kill .. → usage error exit 2, and no status file lands in the external dir" "[ $rc -eq 2 ] && [ ! -e '$SQ/.rolepod/evidence/external/status' ]"
 cd "$REPO"
 
 # ── provenance labels + oversized-diff notice (v2.100.0) ──────────────────
@@ -679,7 +694,7 @@ rc=0; bash "$RUNNER" --kind review --lens bogus --brief brief.md --lead claude >
 check "--lens bogus → exit 2" "[ $rc -eq 2 ]"
 SL="$FIX/slot"; mkdir -p "$SL/.rolepod"; printf 'brief\n' > "$SL/brief.md"
 ( cd "$SL" && git init -q . && git config user.email t@t && git config user.name t && printf 'a\n' > f.txt && git add f.txt && git commit -qm init )
-rc=0; out=$(cd "$SL" && STUB_codex=slow bash "$RUNNER" --kind review --lens spec --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
+hold_slow; rc=0; out=$(cd "$SL" && STUB_codex=slow bash "$RUNNER" --kind review --lens spec --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
 js=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 check "detached --lens spec job writes slot=spec" "[ $rc -eq 0 ] && [ \"\$(cat '$SL/.rolepod/evidence/external/jobs/$js/slot')\" = spec ]"
 rc=0; out=$(cd "$SL" && bash "$RUNNER" --kind review --lens standards --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
@@ -692,6 +707,7 @@ check "a live spec job + a plain review run → not stacked (exit 0)" "[ $rc -eq
 check "the exit-8 refusal names the slot" "rc=0; r8=\$(cd '$SL' && bash '$RUNNER' --kind review --lens spec --brief brief.md --lead claude 2>/dev/null) || rc=\$?; [ \$rc -eq 8 ] && printf '%s' \"\$r8\" | grep -q '(slot spec)'"
 rc=0; bash "$RUNNER" --kind review --lens "" --brief brief.md --lead claude >/dev/null 2>&1 || rc=$?
 check "--lens \"\" → exit 2" "[ $rc -eq 2 ]"
+release_slow
 (cd "$SL" && bash "$RUNNER" --collect "$js" --timeout 30 >/dev/null 2>&1; bash "$RUNNER" --collect "$jt" --timeout 30 >/dev/null 2>&1)
 cd "$REPO"
 fi
@@ -949,21 +965,38 @@ if section "cross-family: poll interval (ROLEPOD_XFAM_POLL)"; then
 # A `sleep` shim logs its argument, then runs the real one: the member-wait step the runner
 # asks for is read from the log, no clock involved. The stub's own nap (0.4) is told apart from it.
 SHIM="$FIX/shim"; mkdir -p "$SHIM"
-printf '#!/bin/bash\necho "$1" >> "%s"\nexec /bin/sleep "$@"\n' "$FIX/sleep.log" > "$SHIM/sleep"; chmod +x "$SHIM/sleep"
+REAL_SLEEP="$(command -v sleep)"   # resolved before the shim is on PATH
+printf '#!/bin/bash\necho "$1" >> "%s"\nexec "%s" "$@"\n' "$FIX/sleep.log" "$REAL_SLEEP" > "$SHIM/sleep"; chmod +x "$SHIM/sleep"
 setpool_over 'codex\n'
-poll_run() { # $1 = value of ROLEPOD_XFAM_POLL, or UNSET → the sleep args the member-wait loop used
-  : > "$FIX/sleep.log"
-  if [ "$1" = UNSET ]; then ( unset ROLEPOD_XFAM_POLL; PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 )
-  else ( ROLEPOD_XFAM_POLL="$1" PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 ); fi
+POLL_RC=0
+poll_run() { # $1 = value of ROLEPOD_XFAM_POLL, or UNSET → the sleep args the member-wait loop used; POLL_RC = the runner's exit status
+  : > "$FIX/sleep.log"; POLL_RC=0
+  if [ "$1" = UNSET ]; then ( unset ROLEPOD_XFAM_POLL; PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 ) || POLL_RC=$?
+  else ( ROLEPOD_XFAM_POLL="$1" PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 ) || POLL_RC=$?; fi
 }
 poll_run UNSET
-check "ROLEPOD_XFAM_POLL unset → the member wait polls every 1 s (the shipped interval)" "grep -qx 1 '$FIX/sleep.log' && ! grep -qx 0.1 '$FIX/sleep.log'"
+check "ROLEPOD_XFAM_POLL unset → the member wait polls every 1 s (the shipped interval)" "[ $POLL_RC -eq 0 ] && grep -qx 1 '$FIX/sleep.log' && ! grep -qx 0.1 '$FIX/sleep.log'"
 poll_run 0.1
-check "ROLEPOD_XFAM_POLL=0.1 → the member wait polls every 0.1 s, never 1 s" "grep -qx 0.1 '$FIX/sleep.log' && ! grep -qx 1 '$FIX/sleep.log'"
-for bad in abc 0 0.0 -1 1.2.3 empty; do
-  if [ "$bad" = empty ]; then poll_run ""; else poll_run "$bad"; fi
-  check "ROLEPOD_XFAM_POLL='$bad' (not a positive number) → the shipped 1 s interval" "grep -qx 1 '$FIX/sleep.log' && ! grep -qxF -- '$bad' '$FIX/sleep.log'"
+check "ROLEPOD_XFAM_POLL=0.1 → the member wait polls every 0.1 s, never 1 s" "[ $POLL_RC -eq 0 ] && grep -qx 0.1 '$FIX/sleep.log' && ! grep -qx 1 '$FIX/sleep.log'"
+for bad in abc 0 0.0 -1 1.2.3 ""; do
+  poll_run "$bad"
+  check "ROLEPOD_XFAM_POLL='$bad' (not a positive number) → the shipped 1 s interval" "[ $POLL_RC -eq 0 ] && grep -qx 1 '$FIX/sleep.log' && { [ -z '$bad' ] || ! grep -qxF -- '$bad' '$FIX/sleep.log'; }"
 done
+# --collect's own wait: a held job stays running, a 1 s collect polls at POLL_COLLECT (2 s shipped)
+hold_slow
+out=$(STUB_codex=slow bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null)
+jpoll=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
+collect_run() { # $1 = value of ROLEPOD_XFAM_POLL, or UNSET → the sleep args the collect loop used
+  : > "$FIX/sleep.log"; POLL_RC=0
+  if [ "$1" = UNSET ]; then ( unset ROLEPOD_XFAM_POLL; PATH="$SHIM:$PATH" bash "$RUNNER" --collect "$jpoll" --timeout 1 >/dev/null 2>&1 ) || POLL_RC=$?
+  else ( ROLEPOD_XFAM_POLL="$1" PATH="$SHIM:$PATH" bash "$RUNNER" --collect "$jpoll" --timeout 1 >/dev/null 2>&1 ) || POLL_RC=$?; fi
+}
+collect_run UNSET
+check "ROLEPOD_XFAM_POLL unset → --collect polls every 2 s (the shipped interval); job still running → exit 6" "[ $POLL_RC -eq 6 ] && grep -qx 2 '$FIX/sleep.log' && ! grep -qx 0.1 '$FIX/sleep.log'"
+collect_run 0.1
+check "ROLEPOD_XFAM_POLL=0.1 → --collect polls every 0.1 s, never 2 s; exit 6" "[ $POLL_RC -eq 6 ] && grep -qx 0.1 '$FIX/sleep.log' && ! grep -qx 2 '$FIX/sleep.log'"
+release_slow
+bash "$RUNNER" --collect "$jpoll" --timeout 30 >/dev/null 2>&1
 restorepool
 fi
 

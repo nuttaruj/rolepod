@@ -172,6 +172,7 @@ if [ "$MODE" = "jobs" ]; then
   exit 0
 fi
 if [ "$MODE" = "kill" ]; then
+  case "$KILL_ID" in ''|.|..|*/*) echo "cross-family: --kill needs a job id (not empty, '.', '..' or containing '/')" >&2; exit 2 ;; esac
   d="$JOBS/$KILL_ID"; [ -d "$d" ] || { echo "cross-family: no job $KILL_ID under $JOBS" >&2; exit 2; }
   if [ -f "$d/status" ]; then echo "ROLEPOD-XFAM job=$KILL_ID already finished (exit $(job_status "$d"))"; exit 0; fi
   _kp=$(cat "$d/pid" 2>/dev/null)
