@@ -24,8 +24,8 @@ Done when: the slice is labelled test-first or evidence-after; evidence-after ha
 Tests go only at an agreed seam, taken in this order: the plan task's seam (the spec's Testing decisions, or a planner-added one) → neither (no spec, no plan) → pick the highest existing seam that reaches the behavior and state it (`Seam: <interface>`) before any test; brand-new code with no existing seam → the new code's public interface, stated the same way.
 Highest = closest to the caller while still reaching the behavior; the fewest seams; an existing seam over a new one.
 A seam's interface is everything a caller must know: the signature plus its invariants, ordering, error modes and required config. The test asserts those, not the type alone.
-Match the seam to the dependency: pure logic → a unit test through the interface; clock / random / filesystem / env → inject it and fake it (a fixed clock, a temp dir); your own DB or queue → an integration test against a real local instance; a third-party API → a contract test on a recorded response plus one live smoke.
-No seam reaches the real behaviour at a practical cost (only a shallow single-caller test fits, or it needs broad harness setup or production-only state) → no new test: prove it with the closest executable check (a repro command or script, a log assertion, a browser observation), red before the change and green after, and record the missing seam under `## Follow-ups`; a test at a too-shallow seam is false confidence. An R4 floor case stays a finding that stops the slice.
+Match the seam to the dependency: pure logic → a unit test through the interface; clock / random / filesystem / env → inject it and fake it (a fixed clock, a temp dir); your own DB or queue → an integration test against a real local instance; a third-party API → a contract test on a recorded response, plus one live smoke in the scheduled contract suite.
+No seam reaches the real behaviour at a practical cost (only a shallow single-caller test fits, or it needs broad harness setup or production-only state) → no new test: prove it with the closest executable check (a repro command or script, a log assertion, a browser observation), red before the change and green after, and record the missing seam under `## Follow-ups`; a test at a too-shallow seam is false confidence. A bug fix still lands one test, at the closest seam that reproduces the bug. An R4 floor case stays a finding that stops the slice.
 
 Done when: the agreed seam is stated with the interface contents the test will assert, or the closest executable check is named and the missing seam recorded.
 
@@ -42,12 +42,17 @@ Done when: the agreed seam is stated with the interface contents the test will a
 
 - Modifying an existing test on the way to green (a loosened assertion, a raised tolerance, a deleted case, skip / only, an absorbed snapshot) is a finding until justified.
 - One test per shared rule at the rule's owner, plus at most one smoke per call site that has wiring of its own.
-- Dates and times derive from one frozen `now`, never a literal calendar date or the real clock.
-- A test calls the code (a function, a component, an endpoint, a command) and asserts what it returns or changes; a test that reads a source file and matches its text with a string or regex is a finding. A rule about the code's shape (a banned import, a required call) goes in a lint rule or the typecheck.
+- A test calls the code (a function, a component, an endpoint, a command) and asserts what it returns or changes; a test that reads a source file and matches its text with a string or regex is a finding. Exception: the file is itself the product — generated code, a public API's export list, a config file that must hold every key, translations that must cover every language.
+- A rule about the code's shape (a banned import, a required call) goes in a lint rule or the typecheck, not a test. Exception: a security rule no lint can express is a test, and all such tests live in one file.
 - Tests live in the file of the module or feature they cover, named for it, never for a round of work (`batch5`, `phase-2`, `task-07`): find that module's test file and add to it; a new file only when none exists.
-- A test that serves one job only (a parity check against the old code during a refactor, a migration test already run in production) is deleted in the change that ends the job.
-- A test runs in a fresh clone with no git history, on any machine: no `git log` or blame, no absolute or home path, no tool or service the repo's setup does not provide.
-- A slow test gets its cause found and fixed (setup repeated per case, a heavy import, a real sleep or network call); a longer timeout is never the fix.
+- A test that serves one job only (a parity check against the old code during a refactor, a migration test already run in production) is deleted in the change that ends the job. Exception: a migration that still runs on a fresh database (a new customer, a self-hosted install, a new environment) keeps its test.
+- A test runs in a fresh clone with no git history, on any machine: no `git log` or blame, no absolute or home path, no reliance on the machine's timezone or locale, no tool or service the repo's setup does not provide. A release tool's own tests build a throwaway repo in a fixture.
+- A slow test gets its cause found and fixed (setup repeated per case, a heavy import, a real sleep or network call); a longer timeout is never the fix. An integration test that is heavy for real moves to a slow suite that does not run on every pull request.
+- The same result every run: dates and times derive from one frozen `now`, never a literal calendar date or the real clock; random values come from a fixed seed; the timezone is set by the test. No test depends on run order or on data another test left behind. Wait on the condition, never a `sleep`.
+- A unit test never calls a real network or external API: mock at the system's edge, never our own code. Contract tests against a provider's sandbox live in their own suite, run on a schedule and never block a pull request.
+- A snapshot holds a small output a reader can check by eye, never a whole page or a large object; a changed snapshot is read before it is updated.
+- A pull request runs the tests of the files it changes before merge; the full suite runs on a schedule (nightly) and before a release; a red full run → `git bisect run <test>` names the commit.
+- Every bug fix lands with one test that fails before the fix and passes after.
 
 Done when: the test exists at the seam and asserts the exact expected value.
 
