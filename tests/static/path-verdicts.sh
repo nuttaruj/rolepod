@@ -5,8 +5,8 @@
 # A fixture table (path -> edit kind, commit-time high-risk, gate-reminder
 # banner, plan-lint security/R4) is asserted against every hand-maintained
 # copy: hooks/lib/session_state.py, hooks/gate-reminder.sh, and
-# the commit gate's own filter (precommit-gate.sh — EXTRACTED, never
-# re-implemented, so this test cannot silently drift from the real gate).
+# the commit gate itself (precommit-gate.sh is RUN on each staged path, never
+# read or re-implemented, so this test cannot silently drift from the real gate).
 # adapters/opencode/plugin/rolepod.js no longer carries its own copy of this
 # filter (hook-layer-lean fix round, 2026-09-25, B-spec MAJOR): its commit
 # hook runs hooks/precommit-gate.sh itself (ROLEPOD_LEAD_CLI=opencode), so
@@ -24,22 +24,40 @@ R="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-pv.XXXXXX")"
 trap 'rm -rf "$R" "$PLANDIR"' EXIT
 git -C "$R" init -q >/dev/null 2>&1
 
-# ── extracted, not re-implemented: the commit gate's own risk_filter() body
-# and its HIGH_RISK= filename/prose/risk pipeline (precommit-gate.sh:729) ──
-GATE_RISK_FILTER=$(awk '/^risk_filter\(\) \{/,/^\}/' hooks/precommit-gate.sh)
-GATE_HIGH_RISK_LINE=$(grep -m1 '^HIGH_RISK=\$(echo "\$DIFF_STAT"' hooks/precommit-gate.sh)
-[ -n "$GATE_RISK_FILTER" ] && [ -n "$GATE_HIGH_RISK_LINE" ] || { echo "  ✗ could not extract the commit gate's risk_filter / HIGH_RISK= line — precommit-gate.sh shape changed"; exit 1; }
+# ── the commit gate itself decides: a throwaway repo with one commit, the path
+# staged with one line, hooks/precommit-gate.sh run in full mode with zero
+# session evidence. Its deny reason names "HIGH-RISK path" only for a path it
+# classifies high-risk.
+GATE="$(pwd)/hooks/precommit-gate.sh"
+GATE_INPUT='{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
+SLOTS=8   # the gate and plan-lint cost ~0.3 s per row: rows run in SLOTS parallel workers, one repo each
 
-commit_high_risk() {  # $1 = repo-relative path -> 1 / 0
-  ( cd "$R" && eval "$GATE_RISK_FILTER"
-    DIFF_STAT=$(printf '0\t0\t%s' "$1")
-    eval "$GATE_HIGH_RISK_LINE"
-    [ -n "$HIGH_RISK" ] && echo 1 || echo 0 )
+gate_slot_repo() {  # $1 = slot -> a throwaway repo with one commit and its own HOME
+  local g="$R/gate$1"
+  mkdir -p "$R/home$1/.rolepod" "$g"
+  printf '{"workflow":{"mode":"full"}}\n' > "$R/home$1/.rolepod/config.json"
+  git -C "$g" init -q
+  git -C "$g" config user.email t@t
+  git -C "$g" config user.name t
+  echo base > "$g/base.txt"
+  git -C "$g" add base.txt
+  git -C "$g" commit -qm init
+}
+
+commit_high_risk() {  # $1 = repo-relative path, $2 = slot -> 1 / 0
+  local out g="$R/gate$2"
+  mkdir -p "$g/$(dirname "$1")"
+  echo 'x = 1' > "$g/$1"
+  git -C "$g" add -f -- "$1"
+  out=$(cd "$g" && printf '%s' "$GATE_INPUT" | env -u CLAUDE_PLUGIN_ROOT -u ROLEPOD_LEAD_CLI HOME="$R/home$2" ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SOURCE=global ROLEPOD_SESSION_CLI=claude bash "$GATE" 2>/dev/null)
+  git -C "$g" rm -q -f --cached -- "$1"
+  rm -f "$g/$1"
+  case "$out" in *'HIGH-RISK path'*) echo 1 ;; *) echo 0 ;; esac
 }
 
 PLANDIR="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-pv-plan.XXXXXX")"
-planlint_r4() {  # $1 = repo-relative path -> 1 / 0
-  cat > "$PLANDIR/p.md" <<EOF
+planlint_r4() {  # $1 = repo-relative path, $2 = slot -> 1 / 0
+  cat > "$PLANDIR/p$2.md" <<EOF
 # Fixture Plan
 ### Task 1: fixture
 - [ ] Files: $1
@@ -49,7 +67,7 @@ Sequential — single owner.
 ## Failure policy
 Default: stop.
 EOF
-  TIER=$(bash core/skills/write-plan/scripts/plan-lint.sh --brief 1 "$PLANDIR/p.md" 2>/dev/null | awk '/^## Tier/{getline; print}')
+  TIER=$(bash core/skills/write-plan/scripts/plan-lint.sh --brief 1 "$PLANDIR/p$2.md" 2>/dev/null | awk '/^## Tier/{getline; print}')
   case "$TIER" in R4*) echo 1 ;; *) echo 0 ;; esac
 }
 
@@ -126,14 +144,28 @@ for line in sys.stdin:
     print(p + '|' + k + '|' + hr)
 ")
 
+# gate + plan-lint verdicts for every row, SLOTS workers in parallel; row i -> $R/v.i
+ROWS=$(printf '%s\n' "$FIXTURES" | awk -F'|' 'NF>=5 && $1!=""{print $1}')
+for ((s = 0; s < SLOTS; s++)); do
+  (
+    gate_slot_repo "$s"
+    i=0
+    while IFS= read -r p; do
+      i=$((i + 1))
+      [ $((i % SLOTS)) -eq "$s" ] || continue
+      echo "$(commit_high_risk "$p" "$s") $(planlint_r4 "$p" "$s")" > "$R/v.$i"
+    done <<< "$ROWS"
+  ) &
+done
+wait
+
 n=0
 while IFS='|' read -r path exp_kind exp_commit exp_banner exp_planlint; do
   [ -n "$path" ] || continue
   n=$((n + 1))
 
   ss_kind=$(printf '%s\n' "$SS_OUT" | awk -F'|' -v p="$path" '$1==p{print $2; exit}')
-  commit=$(commit_high_risk "$path")
-  planlint=$(planlint_r4 "$path")
+  read -r commit planlint < "$R/v.$n"
 
   ok=1
   [ "$ss_kind" = "$exp_kind" ] || { ok=0; echo "      session_state: $path -> $ss_kind (want $exp_kind)"; }

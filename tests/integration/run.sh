@@ -10,8 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CASES_DIR="$SCRIPT_DIR/cases"
 ONE_CASE="${1:-}"
 
-LOG_DIR="/tmp/rolepod-integration-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$LOG_DIR"
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-integration.XXXXXX")"
 echo "logs: $LOG_DIR"
 echo ""
 

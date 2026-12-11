@@ -275,6 +275,19 @@ render_claude() {
 #   agents/*.toml                                    (4 agents → ~/.codex/agents/,
 #                                                     NOT a plugin component)
 
+# copy_codex_agents <out_dir> <plugin_dst> — rendered TOMLs into the plugin
+# bundle, each carrying the rolepod- prefix exactly once.
+copy_codex_agents() {
+  local out_dir="$1" plugin_dst="$2" t n
+  mkdir -p "$plugin_dst/agents"
+  for t in "$out_dir/agents"/*.toml; do
+    [ -f "$t" ] || continue
+    n="$(basename "$t")"
+    case "$n" in rolepod-*) ;; *) n="rolepod-$n" ;; esac
+    cp "$t" "$plugin_dst/agents/$n"
+  done
+}
+
 render_codex() {
   local template="$REPO_DIR/adapters/codex/AGENTS.md.tmpl"
   local out_dir="$REPO_DIR/build/rendered/codex"
@@ -321,14 +334,7 @@ render_codex() {
   # update. Filenames carry the same rolepod- prefix install.sh uses; the block
   # file is deliberately NOT named AGENTS.md (nothing may ever read it as
   # instructions from the plugin cache).
-  mkdir -p "$plugin_dst/agents"
-  local t n
-  for t in "$out_dir/agents"/*.toml; do
-    [ -f "$t" ] || continue
-    n="$(basename "$t")"
-    case "$n" in rolepod-*) ;; *) n="rolepod-$n" ;; esac
-    cp "$t" "$plugin_dst/agents/$n"
-  done
+  copy_codex_agents "$out_dir" "$plugin_dst"
   cp "$output" "$plugin_dst/agents/AGENTS.rolepod.md"
 
   # Hooks — the 8 shared scripts come straight from canonical hooks/ (same
@@ -603,6 +609,9 @@ render_opencode() {
     echo "render: missing $adapter_dir/plugin/rolepod.js" >&2; exit 1
   fi
 }
+
+# Sourced (tests call the functions above) → stop before the render runs.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 render_shared_skills
 

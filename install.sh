@@ -659,6 +659,9 @@ note_installed() { INSTALLED+=("$1"); }
 note_skipped()   { SKIPPED+=("$1"); }
 note_failed()    { FAILED+=("$1"); }
 
+# Sourced (tests call the functions above) → stop before the install runs.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
 echo "${BOLD}rolepod installer${NC}"
 echo "  source:  $REPO_DIR"
 echo "  cli:     $CLI_TARGET"
