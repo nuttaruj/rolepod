@@ -869,12 +869,11 @@ assert r.get("head") == head, r
 for k in ("tests", "risk", "reviewers", "strong"):
     assert isinstance(r.get(k), int), r
 assert "external" not in r, r
-' "$GATE4_LOG" "$GATE4_HEAD" 2>/tmp/gate4-pass.err; then
+' "$GATE4_LOG" "$GATE4_HEAD" 2>"$TMP4/gate4-pass.err"; then
   echo "  ✓ gate row: soft decision (high-risk + test edit, silent) carries HEAD before the commit + the four tally numbers"
 else
-  echo "  ✗ gate row: pass decision missing/wrong"; cat /tmp/gate4-pass.err >&2; fail=$((fail+1))
+  echo "  ✗ gate row: pass decision missing/wrong"; cat "$TMP4/gate4-pass.err" >&2; fail=$((fail+1))
 fi
-rm -f /tmp/gate4-pass.err
 
 rm -f "$GATE4_LOG"; : > "$TRANSCRIPT4"
 set_workflow_mode "$TMP4" full
