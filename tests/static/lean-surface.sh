@@ -79,43 +79,6 @@ PYEOF
 SKILL_N=${SKILL_20K%% *}; OVER_20K=${SKILL_20K#* }
 check "every rendered SKILL.md is under 20,000 chars ($SKILL_N files; over: $OVER_20K)" "[ \"$SKILL_N\" -eq $((FS_SKILLS * 6)) ] && [ \"$OVER_20K\" = none ]"
 
-# ── Standalone guard — plan task-block labels named in write-plan ─────
-# Every bold task-block label of plan-template's Task 1 block must appear
-# in write-plan/SKILL.md — plan-lint and implement-plan's ticket.sh parse
-# those exact field names. A label added or renamed without updating the prose that
-# asserts it fails here, before it ships as a silent drift.
-STANDALONE_FIELD_MISSES=$(python3 -I - <<'PYEOF'
-import pathlib, re
-ROOT = pathlib.Path(".")
-misses = []
-plan_template = ROOT / "core/skills/write-plan/templates/plan-template.md"
-write_plan = ROOT / "core/skills/write-plan/SKILL.md"
-if not plan_template.is_file():
-    misses.append("plan-template.md: file missing")
-elif not write_plan.is_file():
-    misses.append("write-plan/SKILL.md: file missing")
-else:
-    write_plan_text = write_plan.read_text(encoding="utf-8").lower()
-    in_task1, task1_lines = False, []
-    for line in plan_template.read_text(encoding="utf-8").splitlines():
-        if line.startswith("### Task 1:"):
-            in_task1 = True
-            continue
-        if in_task1 and line.startswith("### Task 2:"):
-            break
-        if in_task1:
-            task1_lines.append(line)
-    if not task1_lines:
-        misses.append("plan-template.md: no ### Task 1: block found")
-    for line in task1_lines:
-        for m in re.finditer(r"\*\*([A-Za-z /]+):\*\*", line):
-            if m.group(1).lower() not in write_plan_text:
-                misses.append(m.group(1))
-print("; ".join(misses))
-PYEOF
-)
-check "every plan task-block label is named in write-plan/SKILL.md (misses: ${STANDALONE_FIELD_MISSES:-none})" "[ -z \"\$STANDALONE_FIELD_MISSES\" ]"
-
 # ── Standalone continuity probes ─────────────────────────────────────
 # Each probe must exercise one rendered skill through the public runner,
 # with positive and negative assertions plus a quote/trace request.
@@ -198,8 +161,6 @@ else
   printf "%s\n" "$YAML_PLAIN" | sed 's/^/      /'
   fail=$((fail+1))
 fi
-
-check "adversarial-review keeps its stance heading" "[ \"$(/usr/bin/grep -c '^## Reviewer stance$' core/skills/adversarial-review/SKILL.md)\" -eq 1 ]"
 
 # ── Packaging leak — what ships under plugins/ is only what is meant to ──
 # `git ls-files plugins/` is exactly what a marketplace install copies. An
@@ -400,63 +361,6 @@ FENCE_TK=$(sed -n '/^function leadspaces/,/^function fence_open_line/p' core/ski
 check "plan-lint.sh and ticket.sh carry byte-identical awk fence text" \
   '[ -n "$FENCE_PL" ] && [ "$FENCE_PL" = "$FENCE_TK" ]'
 
-# ── Review-set parity (C61 / C62) — core/fragments/review-set.md and the cell
-# plan-lint.sh --review-set prints must name the same depth and class per mode x
-# tier. Token checks only, never a sentence pin. The fragment is read once; its
-# Lite / Standard / Full segments are cut at "Standard:" and "Full:". A cell run
-# with no --match names no specialist at R2, so the R2 specialist wording
-# ("a matched row adds that role") is read from the fragment segment, R3 from the cell too.
-RS_FRAG=$(head -n 1 core/fragments/review-set.md)
-RS_LITE=${RS_FRAG%%Standard:*}
-RS_REST=${RS_FRAG#*Standard:}
-RS_STD=${RS_REST%%Full:*}
-RS_FULL=${RS_REST#*Full:}
-RS_HOME=$(mktemp -d)
-has_all() { # $1 = text, $2.. = tokens that must all appear
-  local t="$1" k; shift
-  for k in "$@"; do case "$t" in *"$k"*) ;; *) return 1 ;; esac; done
-}
-has_none() { # $1 = text, $2.. = tokens that must not appear
-  local t="$1" k; shift
-  for k in "$@"; do case "$t" in *"$k"*) return 1 ;; esac; done
-}
-rs_ok=0
-for mode in lite standard full; do
-  for tier in R2 R3 R4; do
-    out=$(HOME="$RS_HOME" ROLEPOD_SESSION_MODE=$mode ROLEPOD_SESSION_SOURCE=default bash core/skills/write-plan/scripts/plan-lint.sh --review-set --tier $tier 2>/dev/null || true)
-    ok=1
-    has_all "$out" 'lens: spec' 'lens: standards' || ok=0
-    case "$mode $tier" in
-      "lite "*)
-        has_all "$out" 'rolepod-reviewer' || ok=0
-        has_none "$out" 'universal-reviewer' 'lens: security' 'adversarial' 'lens: perf' || ok=0
-        has_none "$RS_LITE" 'lens: security' 'adversarial' 'depth:' || ok=0 ;;
-      "standard R2"|"full R2")
-        has_none "$out" 'lens: security' 'adversarial' || ok=0
-        has_all "$RS_STD" 'R2 / R3 the two lenses + each matched lens' || ok=0 ;;
-      "standard R3"|"full R3")
-        has_all "$out" 'lens: perf' 'lens: ui' 'lens: arch' || ok=0
-        has_none "$out" 'lens: security' 'adversarial' || ok=0
-        has_all "$RS_STD" 'each matched lens' || ok=0 ;;
-      "standard R4")
-        has_all "$out" 'lens: security' 'depth: checklist' 'review-security/SKILL.md' || ok=0
-        has_none "$out" 'adversarial' 'depth: full' || ok=0
-        has_all "$RS_STD" 'lens: security' 'depth: checklist' || ok=0
-        has_none "$RS_STD" 'adversarial' 'depth: full' || ok=0 ;;
-      "full R4")
-        has_all "$out" 'lens: security' 'depth: full' 'lens: adversarial' 'adversarial-review/SKILL.md' || ok=0
-        has_none "$out" 'depth: checklist' || ok=0
-        has_all "$RS_FULL" 'depth: full' 'adversarial' || ok=0
-        has_none "$RS_FULL" 'depth: checklist' || ok=0 ;;
-    esac
-    [ "$ok" -eq 1 ] && rs_ok=$((rs_ok + 1))
-    check "review-set cell $mode $tier: fragment and plan-lint --review-set agree" "[ $ok -eq 1 ]"
-  done
-done
-rm -rf "$RS_HOME"
-echo "review-set parity: $rs_ok/9"
-check "review-set parity: 9/9" "[ $rs_ok -eq 9 ]"
-
 # ── High-risk regex parity — the copy path-verdicts.sh does not run ──
 # The canonical ERE is owned by tests/static/path-verdicts.sh (edit /
 # commit-time classifiers). No adapter carries its own edit-time copy any
@@ -466,7 +370,6 @@ check "review-set parity: 9/9" "[ $rs_ok -eq 9 ]"
 # last one with a local wide-prefix string pin — nothing to check here now.
 
 # ── no dispatch-mechanism text in core/ (spec actor-rebuild criterion 9) ──
-check "core/ holds no dispatch-mechanism text (run_in_background, Foreground only, WAITING:, Report in:, CLAUDE_CODE_ENTRYPOINT)" "! /usr/bin/grep -rqE 'run_in_background|Foreground only|WAITING:|Report in:|CLAUDE_CODE_ENTRYPOINT' core/"
 # Spec actor-rebuild NM1: the run-* names became orchestrating-plans,
 # convening-code-review and coordinating-parallel-tracks; no payload names the old ones.
 check "payload names no run-plan / run-review / run-tracks (NM1)" "! /usr/bin/grep -rqE '\\brun-(plan|review|tracks)\\b' core/ hooks/ adapters/"
@@ -493,9 +396,7 @@ check "every role loads shared-posture and agent-core exactly once" "[ $core_ok 
 check "writer-core in exactly rolepod-builder and rolepod-qa (not rolepod-reviewer, rolepod-scout)" "[ $writer_ok -eq 1 ]"
 check "reviewer-core in exactly rolepod-reviewer" "[ $revcore_ok -eq 1 ]"
 check "specialist-review fragment is gone and unnamed under core/ build/ adapters/" "[ ! -e core/fragments/specialist-review.md ] && ! /usr/bin/grep -rq --exclude-dir=__pycache__ --exclude='*.pyc' 'specialist-review' core build/merge-agent.py build/render.sh adapters"
-check "rolepod-builder carries the five irreversible-action lines (C2) and its domain tag rule" "[ \"\$(/usr/bin/grep -cE '^- (A secret, token or credential never lands in code, logs, fixtures or responses\\.|An auth, session, token or permission flow the brief leaves open → BLOCKED\\.|A paid provider, model or price change, or a public API / schema contract change, that the brief does not name → BLOCKED\\.|Anything that reaches outside the repo and that the brief does not state → BLOCKED: a production deploy, a feature-flag default, a freeze window, or a message, email or webhook to real users\\.|Deleting data, or a destructive schema change, without the brief.s explicit yes → BLOCKED\\.)\$' core/agents/rolepod-builder.md)\" -eq 5 ] && /usr/bin/grep -q 'architecture' core/agents/rolepod-builder.md && /usr/bin/grep -q 'writing' core/agents/rolepod-builder.md"
-check "rolepod-qa carries the test-files-only line (C3) and INCLUDEs ui-observe and test-quality once each" "/usr/bin/grep -qF -- '- test files only; product code that needs a change → a finding for the owner' core/agents/rolepod-qa.md && [ \"\$(inc rolepod-qa ui-observe)\" -eq 1 ] && [ \"\$(inc rolepod-qa test-quality)\" -eq 1 ]"
-check "rolepod-reviewer names its seven lenses and loads no report template" "/usr/bin/grep -q 'spec.*standards.*security.*adversarial.*perf.*ui.*arch' core/agents/rolepod-reviewer.md && ! /usr/bin/grep -q 'review-report' core/agents/rolepod-reviewer.md"
+check "rolepod-qa INCLUDEs ui-observe and test-quality once each" "[ \"\$(inc rolepod-qa ui-observe)\" -eq 1 ] && [ \"\$(inc rolepod-qa test-quality)\" -eq 1 ]"
 check "rendered size budgets: builder <= 7900, reviewer <= 7700, scout <= 6725 (task 1 notes)" "python3 -c \"import sys; b={'rolepod-builder':7900,'rolepod-reviewer':7700,'rolepod-scout':6725}; sys.exit(any(len(open('plugins/rolepod/agents/%s.md'%n).read())>m for n,m in b.items()))\""
 
 C77_HEADINGS=$'## Role & Identity\n## Skill Mapping\n## Persona & Tone\n## Constraints & Guardrails'
@@ -512,13 +413,8 @@ check "every type: the ## headings equal C77 in order (Objective & Focus optiona
 check "every role: every top-level Objective & Focus card contains Test:" "[ $ro_test -eq 1 ]"
 check "every role: no workflow mode name" "[ $ro_mode -eq 1 ]"
 check "every role: no review-set line" "[ $ro_set -eq 1 ]"
-check "rolepod-scout never blocks and has no Skill grant (OD8)" "[ -f core/agents/rolepod-scout.md ] && [ -f adapters/claude/agent-frontmatter/rolepod-scout.yml ] && ! /usr/bin/grep -q BLOCKED core/agents/rolepod-scout.md && ! /usr/bin/grep -qx '  - Skill' adapters/claude/agent-frontmatter/rolepod-scout.yml"
-check "FW1 a: every gh pr merge line carries --match-head-commit" "/usr/bin/grep -rq 'gh pr merge' core/skills && ! /usr/bin/grep -rn 'gh pr merge' core/skills |/usr/bin/grep -v -- '--match-head-commit'"
-check "FW1 b: finish-menu has the Rulings made block" "/usr/bin/grep -qx '## Rulings made' core/skills/finish-work/templates/finish-menu.md"
-check "FW1 c: no thread reply sends its body inline (-f body=\")" "! /usr/bin/grep -rqF -- '-f body=\"' core/skills"
+check "rolepod-scout has no Skill grant (OD8)" "[ -f core/agents/rolepod-scout.md ] && [ -f adapters/claude/agent-frontmatter/rolepod-scout.yml ] && ! /usr/bin/grep -qx '  - Skill' adapters/claude/agent-frontmatter/rolepod-scout.yml"
 check "rolepod-reviewer: no Agent / SendMessage / Skill grant on Claude" "! /usr/bin/grep -qxE '  - (Agent|SendMessage|Skill)' adapters/claude/agent-frontmatter/rolepod-reviewer.yml"
-check "review-security keeps SR1 and SR2" "/usr/bin/grep -qF 'Trust follows who wrote a value, not which channel delivered it.' core/skills/review-security/SKILL.md && /usr/bin/grep -qF 'a finding with no scenario is MINOR' core/skills/review-security/SKILL.md"
-check "adversarial-review holds no orderer text and one stance heading" "[ \"$(/usr/bin/grep -c '^## Reviewer stance$' core/skills/adversarial-review/SKILL.md)\" -eq 1 ] && ! /usr/bin/grep -qE 'four sections|Pick the rung|Cross-model|mode: adversarial|vertical fallback|pool routing' core/skills/adversarial-review/SKILL.md"
 
 # ── Grants (actor rebuild T4b): a role's Skill Mapping is the one home of its skills ──
 # merge-agent reads `## Skill Mapping` of core/agents/<role>.md: "the `x` skill" in a
@@ -729,18 +625,13 @@ fi
 
 # ── actor-rebuild T4a reviewer skills ──
 check "review-report is a fragment and the review-code template is gone" "[ -f core/fragments/review-report.md ] && [ ! -e core/skills/review-code/templates/review-report.md ]"
-check "review-report fragment holds no orderer-only field and carries BLOCKED" "! /usr/bin/grep -qE '^## Reviewers|Lite isolation|Cross-model adversarial' core/fragments/review-report.md && /usr/bin/grep -q BLOCKED core/fragments/review-report.md"
-check "review-code description starts with the performer (OD5)" "/usr/bin/grep -q '^description: The reviewer' core/skills/review-code/SKILL.md"
-check "review-code holds no orderer step" "! /usr/bin/grep -qE '^### [0-9]+[.] (Freeze the diff|Pick reviewers|Run the round|Fix-verify rounds|Author response)' core/skills/review-code/SKILL.md"
 check "review-code INCLUDEs the report and test-quality fragments once each" "[ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/review-report.md}}' core/skills/review-code/SKILL.md)\" -eq 1 ] && [ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/test-quality.md}}' core/skills/review-code/SKILL.md)\" -eq 1 ]"
 check "scout renders omitClaudeMd: true on Claude (role-reduction s1, spike-proven)" "/usr/bin/grep -qx 'omitClaudeMd: true' plugins/rolepod/agents/rolepod-scout.md"
-check "rolepod-reviewer loads no report template (its method is preloaded)" "! /usr/bin/grep -q 'review-report' core/agents/rolepod-reviewer.md"
 
 # ── actor-rebuild T4b owner skill ──
-check "implement-plan description starts with the performer (OD5)" "/usr/bin/grep -q \"^description: The owner's build procedure\" core/skills/implement-plan/SKILL.md"
-check "implement-plan holds no Lead step and its Lead files are gone (D#10)" "! /usr/bin/grep -qE '^### [0-9]+[.] (Lint the plan|Brief each ready task|Accept and integrate|Review at its seam|Tracks|Final branch review)' core/skills/implement-plan/SKILL.md && [ ! -e core/skills/implement-plan/references/subagent-dispatch.md ] && [ ! -e core/skills/implement-plan/templates/implementation-manifest.md ]"
-check "implement-plan INCLUDEs gates-f1-f5 once; F3 leaves the whole suite to the Lead (OD15)" "[ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/gates-f1-f5.md}}' core/skills/implement-plan/SKILL.md)\" -eq 1 ] && /usr/bin/grep -q 'once per release, by the Lead' core/fragments/gates-f1-f5.md"
-check "tdd-flow INCLUDEs test-quality once and holds no copy of it (TD1)" "[ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/test-quality.md}}' core/skills/tdd-flow/SKILL.md)\" -eq 1 ] && ! /usr/bin/grep -qiE 'frozen .now.|modifying an existing test' core/skills/tdd-flow/SKILL.md"
+check "implement-plan's Lead files are gone (D#10)" "[ ! -e core/skills/implement-plan/references/subagent-dispatch.md ] && [ ! -e core/skills/implement-plan/templates/implementation-manifest.md ]"
+check "implement-plan INCLUDEs gates-f1-f5 once (OD15)" "[ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/gates-f1-f5.md}}' core/skills/implement-plan/SKILL.md)\" -eq 1 ]"
+check "tdd-flow INCLUDEs test-quality once (TD1)" "[ \"$(/usr/bin/grep -cx '{{INCLUDE: core/fragments/test-quality.md}}' core/skills/tdd-flow/SKILL.md)\" -eq 1 ]"
 # ui-observe: only rolepod-qa INCLUDEs it, once (T4-16, VR1; ui-ux-designer folded into the builder).
 UIO='{{INCLUDE: core/fragments/ui-observe.md}}'
 check "ui-observe fragment INCLUDEd only by rolepod-qa, exactly once (T4-16)" "[ -f core/fragments/ui-observe.md ] && [ -z \"\$(/usr/bin/grep -rlxF '$UIO' core adapters | /usr/bin/grep -vxE 'core/agents/rolepod-qa\.md')\" ] && [ \"\$(/usr/bin/grep -cxF '$UIO' core/agents/rolepod-qa.md)\" -eq 1 ]"

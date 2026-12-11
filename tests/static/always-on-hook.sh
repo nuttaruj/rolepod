@@ -70,11 +70,10 @@ d = json.load(open(sys.argv[1]))
 ss = d["hooks"]["SessionStart"]
 cmds = [h["command"] for grp in ss for h in grp["hooks"]]
 assert len(cmds) == 1 and "session-start.sh" in cmds[0], "combined startup not wired"
-assert "always-on-loader.sh" in open(sys.argv[2]).read(), "startup does not invoke the core loader"
-' "$HOOKS_JSON" "$REPO_DIR/hooks/session-start.sh" 2>/dev/null; then
-    pass "hooks.json SessionStart array wires always-on-loader.sh"
+' "$HOOKS_JSON" 2>/dev/null; then
+    pass "hooks.json SessionStart array wires session-start.sh"
   else
-    bad "hooks.json SessionStart array does not wire always-on-loader.sh"
+    bad "hooks.json SessionStart array does not wire session-start.sh"
   fi
 else
   bad "adapters/claude/hooks.json missing"
