@@ -139,6 +139,9 @@ if [ -n "$FLAG_TIMEOUT" ] && ! is_num "$FLAG_TIMEOUT"; then echo "cross-family: 
 if [ -n "$ROOT_FLAG" ]; then ROOT="$ROOT_FLAG"; else ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"; fi
 EV="$ROOT/.rolepod/evidence"
 JOBS="$EV/external/jobs"
+# Poll steps: member wait 1 s, --collect wait 2 s. ROLEPOD_XFAM_POLL (seconds, decimals ok) overrides both for tests; a non-positive or non-numeric value keeps the defaults.
+POLL_MEMBER=1; POLL_COLLECT=2
+case "${ROLEPOD_XFAM_POLL:-}" in ''|*[!0-9.]*|*.*.*) ;; *) [ -n "${ROLEPOD_XFAM_POLL//[0.]/}" ] && { POLL_MEMBER="$ROLEPOD_XFAM_POLL"; POLL_COLLECT="$ROLEPOD_XFAM_POLL"; } ;; esac
 ALL_CLIS="codex claude agy cursor opencode"
 iso_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 TMPP=""
@@ -186,11 +189,11 @@ if [ "$MODE" = "collect" ]; then
   W="${FLAG_TIMEOUT:-7200}"; s=$SECONDS   # one wake-up: the wait matches the detached review cap (v2.129.1), so a long codex run needs no second --collect
   while [ ! -f "$d/status" ]; do
     if ! job_alive "$d"; then
-      sleep 1; [ -f "$d/status" ] && break
+      sleep "$POLL_MEMBER"; [ -f "$d/status" ] && break
       echo "ROLEPOD-XFAM job=$COLLECT_ID died without a status (killed?) — see $d/err.txt; fall back to the internal path"; exit 3
     fi
     if [ $(( SECONDS - s )) -ge "$W" ]; then echo "ROLEPOD-XFAM job=$COLLECT_ID still running ($(job_elapsed "$d") min) — collect again later or fall back to the internal path"; exit 6; fi
-    sleep 2
+    sleep "$POLL_COLLECT"
   done
   cat "$d/out.txt" 2>/dev/null; exit "$(job_status "$d")"
 fi
@@ -574,7 +577,7 @@ run_to() { # $1 outfile, $2... command; stdin = $RUN_STDIN (a `&` job gets /dev/
       kill -KILL -- "-$_pid" 2>/dev/null; kill -KILL "$_pid" 2>/dev/null
       wait "$_pid" 2>/dev/null; trap - TERM INT; return "$_kill"
     fi
-    sleep 1
+    sleep "$POLL_MEMBER"
   done
   wait "$_pid"; _wrc=$?; trap - TERM INT; return $_wrc
 }

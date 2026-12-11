@@ -73,8 +73,9 @@ case "\$mode" in
   empty) exit 0 ;;
   hang) sleep 30 & echo \$! > "$FIX/grandchild.\$\$"; wait; exit 0 ;;
   short) printf 'LGTM %s\n' "\$(head -c 300 /dev/zero | tr '\\0' 'y')"; exit 0 ;;
-  slow) sleep 3 ;;
-  trickle) for _i in 1 2 3 4 5 6; do echo "working \$_i"; sleep 1; done ;;   # keeps printing: alive under stall=3
+  slow) sleep 2 ;;
+  nap) sleep 0.4 ;;
+  trickle) for _i in 1 2 3 4 5 6; do echo "working \$_i"; sleep 0.5; done ;;   # keeps printing every 0.5 s for 3 s: alive under stall=2
   partial) printf 'PARTIAL — budget nearly spent. Findings so far: %s\n' "\$(head -c 600 /dev/zero | tr '\\0' p)"; exit 0 ;;
   rejected) printf 'Findings: %s\nVERDICT: REJECTED\n' "\$(head -c 600 /dev/zero | tr '\\0' r)"; exit 0 ;;
   noverdict) printf 'Findings: %s\n' "\$(head -c 600 /dev/zero | tr '\\0' q)"; exit 0 ;;
@@ -98,6 +99,7 @@ EOF
 for b in codex claude agy opencode; do mk_stub "$b" "$b"; done
 mk_stub cursor-agent cursor
 export PATH="$BIN:/usr/bin:/bin"
+export ROLEPOD_XFAM_POLL=0.1   # poll steps 1 s / 2 s → 0.1 s; the "poll interval" section proves the defaults with it unset
 unset ROLEPOD_LEAD_CLI CLAUDECODE CLAUDE_PLUGIN_ROOT CODEX_SANDBOX CODEX_THREAD_ID CODEX_SANDBOX_NETWORK_DISABLED ANTIGRAVITY_CLI AGY_CLI CURSOR_AGENT OPENCODE OPENCODE_SESSION_ID
 
 # Sandbox repo (git root = evidence root). .rolepod/evidence is created here,
@@ -514,12 +516,12 @@ check "critique → spec-critic framing on stdin, logged as phase=critique kind=
 fi
 if section "cross-family: stall detector"; then
 : > "$REPO/.rolepod/evidence/phase-log.jsonl"
-setpool_over 'codex stall=3\nagy\n'
+setpool_over 'codex stall=2\nagy\n'
 s=$(date +%s); rc=0; out=$(STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --timeout 60 2>/dev/null) || rc=$?; secs=$(( $(date +%s) - s ))
-check "silent CLI is killed by stall=3 long before --timeout 60; the next member answers (took ${secs}s)" \
-  "[ $rc -eq 0 ] && [ $secs -lt 25 ] && grep -q 'stalled: no output for 3s' '$REPO/.rolepod/evidence/phase-log.jsonl'"
+check "silent CLI is killed by stall=2 long before --timeout 60; the next member answers (took ${secs}s)" \
+  "[ $rc -eq 0 ] && [ $secs -lt 25 ] && grep -q 'stalled: no output for 2s' '$REPO/.rolepod/evidence/phase-log.jsonl'"
 rc=0; out=$(STUB_codex=trickle bash "$RUNNER" --kind review --brief brief.md --lead claude --timeout 60 2>/dev/null) || rc=$?
-check "a CLI that keeps printing (trickle 6 s) is NOT killed by stall=3 → codex itself answers" \
+check "a CLI that keeps printing (trickle 3 s) is NOT killed by stall=2 → codex itself answers" \
   "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -q 'cli=codex'"
 setpool_over 'codex stall=5\nagy\n'
 out=$(cd "$REPO" && bash "$RUNNER" --pool --lead claude)
@@ -642,7 +644,7 @@ rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kind consult --brief brief.md --lead cl
 check "a consult during a running review is not stacked → runs" "[ $rc -eq 0 ]"
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --collect "$j1" --timeout 30 2>/dev/null) || rc=$?
 check "job collected" "[ $rc -eq 0 ]"
-rm -f "$FIX"/grandchild.* 2>/dev/null; : > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=hang bash"$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
+rm -f "$FIX"/grandchild.* 2>/dev/null; : > "$LOG"; rc=0; out=$(cd "$SQ" && STUB_codex=hang bash "$RUNNER" --kind review --brief brief.md --lead claude --detach 2>/dev/null) || rc=$?
 j3=$(printf '%s' "$out" | grep -o 'job=[^ ]*' | head -1 | cut -d= -f2)
 _w=0; until ls "$FIX"/grandchild.* >/dev/null 2>&1 || [ $_w -ge 50 ]; do _w=$((_w+1)); sleep 0.1; done   # poll until the hung stub has started its grandchild (≤5 s), no fixed sleep
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "$j3" 2>/dev/null) || rc=$?
@@ -941,6 +943,28 @@ check "missing --kind → exit 2" "[ $rc -eq 2 ]"
 rc=0; bash "$RUNNER" --kind review --brief nope.md --lead claude >/dev/null 2>&1 || rc=$?
 check "missing brief file → exit 2" "[ $rc -eq 2 ]"
 check "--help prints through the Usage block and the Exit line (names --lens)" "bash '$RUNNER' --help | grep -q -- '--lens' && bash '$RUNNER' --help | grep -q '^Exit:'"
+fi
+
+if section "cross-family: poll interval (ROLEPOD_XFAM_POLL)"; then
+# A `sleep` shim logs its argument, then runs the real one: the member-wait step the runner
+# asks for is read from the log, no clock involved. The stub's own nap (0.4) is told apart from it.
+SHIM="$FIX/shim"; mkdir -p "$SHIM"
+printf '#!/bin/bash\necho "$1" >> "%s"\nexec /bin/sleep "$@"\n' "$FIX/sleep.log" > "$SHIM/sleep"; chmod +x "$SHIM/sleep"
+setpool_over 'codex\n'
+poll_run() { # $1 = value of ROLEPOD_XFAM_POLL, or UNSET → the sleep args the member-wait loop used
+  : > "$FIX/sleep.log"
+  if [ "$1" = UNSET ]; then ( unset ROLEPOD_XFAM_POLL; PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 )
+  else ( ROLEPOD_XFAM_POLL="$1" PATH="$SHIM:$PATH" STUB_codex=nap bash "$RUNNER" --kind review --brief brief.md --lead claude >/dev/null 2>&1 ); fi
+}
+poll_run UNSET
+check "ROLEPOD_XFAM_POLL unset → the member wait polls every 1 s (the shipped interval)" "grep -qx 1 '$FIX/sleep.log' && ! grep -qx 0.1 '$FIX/sleep.log'"
+poll_run 0.1
+check "ROLEPOD_XFAM_POLL=0.1 → the member wait polls every 0.1 s, never 1 s" "grep -qx 0.1 '$FIX/sleep.log' && ! grep -qx 1 '$FIX/sleep.log'"
+for bad in abc 0 0.0 -1 1.2.3 empty; do
+  if [ "$bad" = empty ]; then poll_run ""; else poll_run "$bad"; fi
+  check "ROLEPOD_XFAM_POLL='$bad' (not a positive number) → the shipped 1 s interval" "grep -qx 1 '$FIX/sleep.log' && ! grep -qxF -- '$bad' '$FIX/sleep.log'"
+done
+restorepool
 fi
 
 echo "  · $RAN_SECTIONS of $TOTAL_SECTIONS sections ran"
