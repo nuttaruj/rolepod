@@ -1259,7 +1259,7 @@ cat > "$EZ/contract.md" <<'EOF'
 - `devops-sre`: `scripts/plan-lint.sh`
 
 ## Do-not-touch list
-`plugins/**` and every rendered adapter output (the Lead renders at integration — an owner never runs `make render`), `hooks/always-on-core.md.tmpl`, `core/fragments/verify-first.md`, `core/fragments/decision-protocol.md`, `core/fragments/hard-stops.md`, `scripts/plan-lint.sh` (already states C1), commit-gate logic (message text only), the `CAPS` values in `tests/static/lean-surface.sh`.
+`plugins/**` and every rendered adapter output (the Lead renders at integration — an owner never runs `make render`), `hooks/always-on-core.md.tmpl`, `core/fragments/verify-first.md`, `core/fragments/decision-protocol.md`, `core/fragments/hard-stops.md`, `scripts/plan-lint.sh` (already states C1), commit-gate logic (message text only), the `CAPS` values in `tests/lint/lean-surface.sh`.
 EOF
 OUT_EZ=$(cd "$EZ" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || true
 FORBIDDEN_EZ=$(printf '%s\n' "$OUT_EZ" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
