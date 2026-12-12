@@ -40,7 +40,10 @@ HOME="$home" git -C "$scratch" symbolic-ref HEAD refs/heads/main
 HOME="$home" git -C "$scratch" -c user.name=measure -c user.email=measure@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "measure fixture"
 ss=$(printf '{"cwd":"%s","source":"startup","session_id":"measure"}' "$scratch" | HOME="$home" bash plugins/rolepod/hooks/session-start.sh --cli claude)
 export MEASURE_SS="$ss"
-ss_cloud=$(printf '{"cwd":"%s","source":"startup","session_id":"measure-cloud"}' "$scratch" | HOME="$home" ROLEPOD_SURFACE=cloud bash plugins/rolepod/hooks/session-start.sh --cli claude)
+# Its own fresh HOME: the run above holds a session lock in $home, and a second session would print the
+# worktree hint with the mktemp path twice — a length that differs per machine (/private/var/folders vs /tmp).
+mkdir -p "$home/cloud-home"
+ss_cloud=$(printf '{"cwd":"%s","source":"startup","session_id":"measure-cloud"}' "$scratch" | HOME="$home/cloud-home" ROLEPOD_SURFACE=cloud bash plugins/rolepod/hooks/session-start.sh --cli claude)
 export MEASURE_SS_CLOUD="$ss_cloud"
 # brief tasks: lines "name<TAB>len" per plan task, from plan-lint --brief N (N = 1.. until "Task N not found").
 # A brief length is len($(...)): trailing newlines are stripped (1-2 chars below the raw stream).
