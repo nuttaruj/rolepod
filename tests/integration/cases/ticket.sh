@@ -9,7 +9,20 @@ fail=0
 unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 TMP=$(mktemp -d)
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "ticket: mktemp -d failed — refusing to run fixtures against an unresolved \$TMP" >&2; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+# The parallel groups are background subshells: on EXIT, INT or TERM (bash 3.2 skips an
+# EXIT-only trap on TERM) kill each one with its children, then drop $TMP.
+cleanup() {
+  local p kids
+  trap - EXIT INT TERM
+  for p in $(jobs -p); do
+    kids="$(pgrep -P "$p" 2>/dev/null)"
+    kill "$p" $kids 2>/dev/null
+  done
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 TICKET="$REPO_DIR/core/skills/implement-plan/scripts/ticket.sh"
@@ -21,7 +34,6 @@ TICKET="$REPO_DIR/core/skills/implement-plan/scripts/ticket.sh"
 # on main — 4b6c061f "task 1 commit", b258f2b9 "the owner's real commit").
 # Asserted unconditionally in the epilogue below.
 REAL_HEAD_BEFORE="$(git -C "$REPO_DIR" rev-parse HEAD)"
-REAL_WORKTREES_BEFORE="$(git -C "$REPO_DIR" worktree list --porcelain)"
 
 mkrepo() { # $1 = dir — a throwaway repo with an initial empty commit
   mkdir -p "$1"
@@ -67,6 +79,13 @@ Default: stop after 2 failed attempts (never a 4th).
 EOF
 ( cd "${FR:?}" && git add -A && git commit -q -m init )
 
+# Speed: every `start` costs ~0.4 s (two plan-lint awk passes), and the file holds
+# ~160 of them, so the independent sections run as parallel groups, each a
+# subshell with its own fixtures under $TMP, its output in $TMP/g-<n>.out, its
+# exit status = its own fail count. The epilogue prints the outputs in file order.
+# A case that reads another section's fixture lives in that section's group.
+FR_PLAN0="$TMP/fixture-plan0.md"; cp "$FR/plan.md" "$FR_PLAN0"   # pristine copy for group 6
+( # group 1 — start / integrate / finish
 # ticket.sh resolves the base checkout through `git rev-parse --show-toplevel`
 # (canonical, symlinks resolved), while $FR itself is the raw mktemp path —
 # on macOS /var/folders/... is a symlink to /private/var/folders/..., so the
@@ -427,6 +446,33 @@ fi
 git -C "$FLR" worktree unlock "$TMP/finish-lock-wt" 2>/dev/null || true
 
 # ═══════════════════════════════════════════════════════════════════════
+# task records on this group's $FR (C2: start creates docs/rolepod/tasks/<plan>/task-NN.md)
+FR_REAL2="$(git -C "$FR" rev-parse --show-toplevel)"
+TF="$FR_REAL2/docs/rolepod/tasks/plan/task-01.md"
+if [ -f "$TF" ] \
+  && [ "$(sed -n '1p' "$TF")" = "# Task 1 — build the widget" ] \
+  && [ "$(sed -n '2p' "$TF")" = "Base: $(git -C "$FR" rev-parse HEAD)" ] \
+  && [ "$(grep '^## ' "$TF" | paste -sd'|' -)" = "## Decision brief|## Verify status|## Handoff|## Reviews|## Lead notes" ] \
+  && [ "$(grep '^### ' "$TF" | head -6 | paste -sd'|' -)" = "### Change|### Tests added / changed|### Commands|### Scope check|### Concerns|### Author fix closure" ] \
+  && grep -q '^### Owner status$' "$TF" \
+  && grep -q '^COMPLETED | PARTIAL | BLOCKED$' "$TF" \
+  && grep -q '^VERIFIED | PARTIAL | UNVERIFIED$' "$TF"; then
+  echo "  ✓ start creates the task file with separate owner and Verify status fields"
+else
+  echo "  ✗ start task file wrong:"; cat "$TF" 2>&1; fail=$((fail+1))
+fi
+printf 'owner wrote this\n' >> "$TF"
+bash "$TICKET" start "$FR/plan.md" 1 >/dev/null 2>&1
+if grep -qx 'owner wrote this' "$TF"; then
+  echo "  ✓ start never overwrites an existing task file"
+else
+  echo "  ✗ start overwrote the task file"; fail=$((fail+1))
+fi
+
+exit "$fail"
+) >"$TMP/g-1.out" 2>&1 &
+P1=$!
+( # group 2 — status, log
 # status (S1) — `log --start` writes running, `log --sha` flips it done,
 # `status` prints the block and writes nothing
 # ═══════════════════════════════════════════════════════════════════════
@@ -1103,6 +1149,18 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
+# a backslash survives the note (reads this group's $TMP/log-plan.md)
+bash "$TICKET" log "$TMP/log-plan.md" 2 --sha bs0001 --note 'a\b' >/dev/null
+if grep -qF -- '- Task 2 (`bs0001`): a\b' "$TMP/log-plan.md"; then
+  echo "  ✓ log writes a note holding a backslash byte-for-byte"
+else
+  echo "  ✗ log mangled a backslash in the note"; grep -F 'bs0001' "$TMP/log-plan.md" >&2; fail=$((fail+1))
+fi
+
+exit "$fail"
+) >"$TMP/g-2.out" 2>&1 &
+P2=$!
+( # group 3 — log fence / block / agent rules
 # log — fence rule (plan-fence Task 2, case a): a fenced `- [ ]` line and a
 # fenced `### Task 9` heading under Task 1 stay literal; Task 1's own real
 # boxes flip; `log 9` refuses since Task 9 exists only inside the fence.
@@ -1435,6 +1493,10 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
+exit "$fail"
+) >"$TMP/g-3.out" 2>&1 &
+P3=$!
+( # group 4 — log dedupe
 # log — dedupe is scoped to ## Changes during build; a look-alike line
 # elsewhere in the plan never blocks a real append; a backslash survives
 # ═══════════════════════════════════════════════════════════════════════
@@ -1461,20 +1523,17 @@ else
   echo "  ✗ log skipped the append because of the unrelated look-alike line (found=$IN_SECTION)"; fail=$((fail+1))
 fi
 
-bash "$TICKET" log "$TMP/log-plan.md" 2 --sha bs0001 --note 'a\b' >/dev/null
-if grep -qF -- '- Task 2 (`bs0001`): a\b' "$TMP/log-plan.md"; then
-  echo "  ✓ log writes a note holding a backslash byte-for-byte"
-else
-  echo "  ✗ log mangled a backslash in the note"; grep -F 'bs0001' "$TMP/log-plan.md" >&2; fail=$((fail+1))
-fi
-
 # ═══════════════════════════════════════════════════════════════════════
+exit "$fail"
+) >"$TMP/g-4.out" 2>&1 &
+P4=$!
+( # group 5 — gate row, plan lock, base checkout
 # log's gate: field (S15, spec Desired 10) — the gate writes to the plan,
 # never reads from it. `log --sha <sha>` finds the newest phase-log "gate"
 # row whose head is <sha>^ and appends what the gate counted; none → the
 # line still says so.
 # ═══════════════════════════════════════════════════════════════════════
-GR="$TMP/gate-repo"
+GR="$TMP/gate-repo-log"
 mkdir -p "$GR/.rolepod/evidence"
 ( cd "${GR:?}" && git init -q . && git config user.email t@t && git config user.name t \
   && git commit -q --allow-empty -m init )
@@ -1723,6 +1782,10 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
+exit "$fail"
+) >"$TMP/g-5.out" 2>&1 &
+P5=$!
+( # group 6 — tracks
 # tracks (spec worktree-track-2026-09-30): one worktree per track, commits
 # per task, ONE finish per track, fan-in named once its tracks merge.
 # ═══════════════════════════════════════════════════════════════════════
@@ -2050,7 +2113,7 @@ wti_set() { ( cd "$1" && find . -type f ! -path './.git' ! -path './.git/*' | so
 wti_mode() { ls -ld "$1" | cut -c1-10; }
 mk_wti() { # $1 = dir — a per-task plan, ignore rules, ignored + untracked + tracked files, a .worktreeinclude
   mkrepo "$1"
-  cp "$FR/plan.md" "$1/plan.md"
+  cp "$FR_PLAN0" "$1/plan.md"
   printf '%s\n' '.env' 'secrets/' 'my secret.env' '*.key' 'other.txt' 'link.env' '.rolepod/' > "$1/.gitignore"
   printf 'COMMITTED\n' > "$1/tracked.env"
   ( cd "$1" && git add -A && git commit -q -m "plan and rules" )
@@ -2329,37 +2392,15 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-# the real repo's HEAD and worktree registry stayed untouched — unconditional:
-# a fixture write that lands on the real repo instead of its own $TMP fixture
-# must never go unnoticed (2026-09-22: 4b6c061f, b258f2b9 — see the header).
-# ═══════════════════════════════════════════════════════════════════════
+exit "$fail"
+) >"$TMP/g-6.out" 2>&1 &
+P6=$!
 
 # ═══════════════════════════════════════════════════════════════════════
+( # group 7 — task records
 # task records — C2 start creates docs/rolepod/tasks/<plan>/task-NN.md,
 # C3 log keeps the plan bullet to one short line that points at it
 # ═══════════════════════════════════════════════════════════════════════
-
-FR_REAL2="$(git -C "$FR" rev-parse --show-toplevel)"
-TF="$FR_REAL2/docs/rolepod/tasks/plan/task-01.md"
-if [ -f "$TF" ] \
-  && [ "$(sed -n '1p' "$TF")" = "# Task 1 — build the widget" ] \
-  && [ "$(sed -n '2p' "$TF")" = "Base: $(git -C "$FR" rev-parse HEAD)" ] \
-  && [ "$(grep '^## ' "$TF" | paste -sd'|' -)" = "## Decision brief|## Verify status|## Handoff|## Reviews|## Lead notes" ] \
-  && [ "$(grep '^### ' "$TF" | head -6 | paste -sd'|' -)" = "### Change|### Tests added / changed|### Commands|### Scope check|### Concerns|### Author fix closure" ] \
-  && grep -q '^### Owner status$' "$TF" \
-  && grep -q '^COMPLETED | PARTIAL | BLOCKED$' "$TF" \
-  && grep -q '^VERIFIED | PARTIAL | UNVERIFIED$' "$TF"; then
-  echo "  ✓ start creates the task file with separate owner and Verify status fields"
-else
-  echo "  ✗ start task file wrong:"; cat "$TF" 2>&1; fail=$((fail+1))
-fi
-printf 'owner wrote this\n' >> "$TF"
-bash "$TICKET" start "$FR/plan.md" 1 >/dev/null 2>&1
-if grep -qx 'owner wrote this' "$TF"; then
-  echo "  ✓ start never overwrites an existing task file"
-else
-  echo "  ✗ start overwrote the task file"; fail=$((fail+1))
-fi
 
 TRP="$TMP/taskrec-repo"; mkrepo "$TRP"
 cat > "$TRP/rec-plan.md" <<'EOF'
@@ -2626,6 +2667,10 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
+exit "$fail"
+) >"$TMP/g-7.out" 2>&1 &
+P7=$!
+( # group 8 — review-diff, review-exclude, docs-default
 # review-diff (C67) — the frozen diff, H1 and the fix delta, own temp repo
 # ═══════════════════════════════════════════════════════════════════════
 echo "review-diff cases:"
@@ -3124,6 +3169,17 @@ else
   echo "  ✗ docs-default ignored log printed a docs: line: [$DDI_LOGS]"; fail=$((fail+1))
 fi
 
+exit "$fail"
+) >"$TMP/g-8.out" 2>&1 &
+P8=$!
+
+# Collect the groups in file order: their output, then their fail counts.
+for gn in 1 2 3 4 5 6 7 8; do
+  eval "wait \$P$gn"; grc=$?
+  cat "$TMP/g-$gn.out"
+  fail=$((fail+grc))
+done
+
 REAL_HEAD_AFTER="$(git -C "$REPO_DIR" rev-parse HEAD)"
 if [ "$REAL_HEAD_AFTER" = "$REAL_HEAD_BEFORE" ]; then
   echo "  ✓ the real repo's HEAD stayed at $REAL_HEAD_BEFORE — no fixture commit leaked onto main"
@@ -3132,11 +3188,29 @@ else
   fail=$((fail+1))
 fi
 
-REAL_WORKTREES_AFTER="$(git -C "$REPO_DIR" worktree list --porcelain)"
-if [ "$REAL_WORKTREES_AFTER" = "$REAL_WORKTREES_BEFORE" ]; then
-  echo "  ✓ the real repo's worktree registry is unchanged"
+# The leak (2026-09-22) is a fixture's `start` run against the real checkout: it registers
+# a worktree and branch named after the fixture plan's feature under the real repo's
+# .worktrees/, outside $TMP. So the real registry must hold no entry under $TMP (raw or
+# canonical form) and none named after a feature this file's fixture plans carry; other
+# sessions adding their own worktrees is not a leak.
+TMP_REAL="$(cd "$TMP" && pwd -P)"
+FIX_FEATURES="$(find "$TMP" -name '*.md' -type f -exec grep -l '^### Task' {} + 2>/dev/null \
+  | while read -r fp; do
+      basename "$fp" .md | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//'   # a track plan's feature
+      sed -n 's/^# //p' "$fp" | head -n 1 | tr 'A-Z ' 'a-z-' | sed -E 's/-plan$//'   # a per-task plan's brief names it from the H1
+    done | sort -u | tr '\n' ' ')"
+REAL_WT_LEAKS="$(git -C "$REPO_DIR" worktree list --porcelain | awk -v t1="$TMP/" -v t2="$TMP_REAL/" -v feats="$FIX_FEATURES" '
+  BEGIN { n = split(feats, F, " ") }
+  /^worktree / { p = substr($0, 10)
+    if (index(p, t1) == 1 || index(p, t2) == 1) { print; next }
+    i = index(p, "/.worktrees/"); if (i) { b = substr(p, i + 12); sub(/\/.*/, "", b)
+      for (k = 1; k <= n; k++) if (F[k] != "" && (b == F[k] || index(b, F[k] "-") == 1)) { print; break } } }
+  /^branch refs\/heads\// { b = substr($0, 19)
+    for (k = 1; k <= n; k++) if (F[k] != "" && index(b, F[k] "/") == 1) { print; break } }')"
+if [ -z "$REAL_WT_LEAKS" ]; then
+  echo "  ✓ the real repo's worktree registry holds no entry under \$TMP and none named after a fixture plan"
 else
-  echo "  ✗ the real repo's worktree registry changed during this run — a fixture worktree registered against the real repo"
+  echo "  ✗ the real repo's worktree registry holds fixture entries (under \$TMP or named after a fixture plan): $REAL_WT_LEAKS"
   fail=$((fail+1))
 fi
 

@@ -7,6 +7,12 @@
 #   grep -q '^## Failure policy' <plan> && every `### Task` block carries its
 #   own Command: line (per block — write-plan's scripts/plan-lint.sh and the inline awk).
 set -euo pipefail
+# `printf '%s\n' "$OUT" | grepq -q …` ends grep at the first match, and a printf that
+# loses that race gets EPIPE / SIGPIPE (141): a false red under pipefail once slices run
+# in parallel. grepq is grep that then drains its stdin, so the writer always finishes;
+# a plan-lint.sh failure on the left of a pipe still fails the pipeline.
+grepq() { local r=0; command grep "$@" || r=$?; cat >/dev/null; return "$r"; }
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 # Most brief assertions exercise Standard review routing; pin that profile
 # explicitly so the global Lite default does not alter their seam.
@@ -15,7 +21,19 @@ unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it wi
 
 fail=0
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# Every later `mktemp -d` (per-case temp dirs / repos) lands inside $TMP, so the one
+# cleanup below removes them all — in the parent and in each child.
+mktemp() { if [ "${1:-}" = -d ] && [ $# -eq 1 ]; then command mktemp -d "$TMP/d.XXXXXX"; else command mktemp "$@"; fi; }
+pids=()
+pl_clean() { # kill the slice children (parent only), drop the a15 worktree, remove $TMP
+  if [ "${#pids[@]}" -gt 0 ]; then kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; fi
+  if [ -n "${A15_WT:-}" ]; then git -C "$REPO_DIR" worktree remove --force "$A15_WT" >/dev/null 2>&1 || true; fi
+  rm -rf "$TMP"
+}
+# bash 3.2 skips an EXIT-only trap on TERM / INT: trap both, and exit from them.
+trap pl_clean EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 # --brief now resolves the cross-family pool's review tier (spec D1) through
 # the runner beside scripts/plan-lint.sh — HOME is pointed at an empty
 # fixture for the whole file so the machine's own ~/.rolepod/config.json
@@ -28,6 +46,172 @@ plan_lint() { # $1 = plan file; returns 0 = lint pass
     && awk '/^### (Task ?|T)[0-9]/{t++;c[t]=0;i=1;next} /^## /{i=0} i&&/Command:/{c[t]=1} END{if(!t)exit 1;for(k=1;k<=t;k++)if(!c[k])exit 1}' "$1"
 }
 
+# Each plan-lint.sh call costs 0.1-0.5 s (python + git spawns), and ~360 calls ran one
+# after another. The body below is cut at `# @@SLICE@@` lines into independent slices
+# that run in parallel, each in its own child with this prelude and its own $TMP; the
+# parent prints the slices' output in file order. A slice shares no variable, file or
+# helper with another: a helper (mk, mkf, ...) is defined in the slice that uses it.
+REPO_DIR="${PL_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+export PL_REPO_DIR="$REPO_DIR"
+cd "$REPO_DIR"  # --brief resolves its project root from the cwd
+# The base checkout (main worktree root) --brief names for receipts: same from a worktree or the base.
+BASE_ROOT="$(cd "$REPO_DIR" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint.sh}"
+if [ -z "${PL_CHILD:-}" ]; then
+  # Parent: cut $SELF into one child script per slice, run them together, print their
+  # output in order and sum the failed checks each child wrote to its .fail file.
+  PRE=$(/usr/bin/grep -n '^# @@PRELUDE-END@@' "$SELF" | head -1 | cut -d: -f1)
+  NSLICE=$(/usr/bin/grep -c '^# @@SLICE@@' "$SELF")
+  pids=()
+  for ((k=1; k<=NSLICE; k++)); do
+    { head -n "$PRE" "$SELF"; awk -v k="$k" '/^# @@SLICE@@/{c++; next} c==k' "$SELF"
+      echo 'echo "$fail" > "$PL_FAILFILE"'; echo 'exit $((fail > 0))'; } > "$TMP/slice-$k.sh"
+    PL_CHILD=1 PL_FAILFILE="$TMP/slice-$k.fail" bash "$TMP/slice-$k.sh" > "$TMP/slice-$k.out" 2>&1 &
+    pids+=($!)
+  done
+  for ((k=1; k<=NSLICE; k++)); do
+    crc=0; wait "${pids[$((k-1))]}" || crc=$?
+    cat "$TMP/slice-$k.out"
+    n=$(cat "$TMP/slice-$k.fail" 2>/dev/null || echo 0)
+    # a child that died before reporting (set -e, unbound variable) is one failure
+    if [ "$crc" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
+    fail=$((fail+n))
+  done
+  if [ "$fail" -eq 0 ]; then
+    echo "  ✓ pass"
+    exit 0
+  fi
+  echo "  ✗ fail ($fail)"
+  exit 1
+fi
+# Fixtures more than one slice reads — built once per child (the parent never needs them).
+cat > "$TMP/one-each.md" <<'EOF'
+# One Each Plan
+### Task 1: api
+- [ ] Files: api/users.py
+- [ ] Command: pytest api/
+### Task 2: ui
+- [ ] Files: ui/form.tsx
+- [ ] Command: npm test
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-plan.md" <<'EOF'
+# Brief Plan
+
+## Source spec
+docs/specs/brief-2026-09-17.md
+
+## Files to touch
+- `api/users.py` — endpoint
+- `ui/form.tsx` — form
+- `docs/readme.md` — docs
+
+## Tasks
+
+### Task 1: api endpoint
+- **Delivers:** users can list via API.
+- **Blocked by:** none
+- [ ] **Files:** `api/users.py`
+- [ ] **Change:** add GET /users
+- [ ] **Test / evidence:** pytest api/
+- [ ] **Command:** pytest api/
+- **Owner:** backend-developer
+- **Done when:** pytest passes
+
+### Task 2: form UI
+- **Delivers:** users can submit the form.
+- **Blocked by:** Task 1
+- [ ] **Read first:** ui/existing-form.tsx for the pattern
+- [ ] **Files:** `ui/form.tsx`
+- [ ] **Change:** wire form to API
+- [ ] **Test / evidence:** vitest ui/
+- [ ] **Command:** npm test
+- **Owner:** frontend-developer
+- **Done when:** npm test passes
+
+### Task 3: docs
+- **Delivers:** docs describe the endpoint.
+- **Blocked by:** Task 1
+- [ ] **Files:** `docs/readme.md`
+- [ ] **Change:** write docs
+- [ ] **Command:** true
+- **Owner:** content-strategist (dev)
+- **Done when:** docs read fine
+
+## Parallel layout
+Parallel — contract: `brief-contract.md`
+
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-contract.md" <<'EOF'
+# Brief Contract
+
+## File ownership
+- `backend-developer (T1)`: `api/users.py`
+- `frontend-developer (T2)`: `ui/form.tsx`, `ui/existing-form.tsx`
+- `content-strategist (T3)`: `docs/readme.md`
+
+## Do-not-touch list
+`scripts/release.sh`, `lib/secrets.env`
+EOF
+HOME_FULL="$TMP/home-full"; mkdir -p "$HOME_FULL/.rolepod"
+printf '{"workflow":{"mode":"full"}}\n' > "$HOME_FULL/.rolepod/config.json"
+HOME_NOXP="$TMP/home-noxpool"; mkdir -p "$HOME_NOXP/.rolepod"
+HOME_XP="$TMP/home-xpool"; mkdir -p "$HOME_XP/.rolepod"
+printf '{"pool":{"reviewer":{"review":"codex"}}}\n' > "$HOME_XP/.rolepod/config.json"
+cat > "$TMP/brief-tier-r3.md" <<'EOF'
+### Task 1: two files
+- **Delivers:** x
+- **Blocked by:** none
+- [ ] **Files:** `src/a.py`, `src/b.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-tier-r3-two.md" <<'EOF'
+### Task 1: two files
+- **Delivers:** x
+- **Blocked by:** none
+- [ ] **Files:** `src/a.py`, `src/b.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+### Task 2: two more files
+- **Delivers:** y
+- **Blocked by:** 1
+- [ ] **Files:** `src/c.py`, `src/d.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-auth.md" <<'EOF'
+### Task 1: auth
+- **Delivers:** users can log in.
+- **Blocked by:** none
+- [ ] **Files:** `src/auth/login.ts`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+# @@PRELUDE-END@@
+
+# @@SLICE@@
 # ── Dirty plan: 2 tasks, 1 Command, no Failure policy → must FAIL lint ──
 cat > "$TMP/dirty.md" <<'EOF'
 # Feature Plan
@@ -84,11 +268,6 @@ else
 fi
 
 # ── write-plan's scripts/plan-lint.sh — ownership completeness on parallel plans ─────
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cd "$REPO_DIR"  # --brief resolves its project root from the cwd
-# The base checkout (main worktree root) --brief names for receipts: same from a worktree or the base.
-BASE_ROOT="$(cd "$REPO_DIR" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
-LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint.sh}"
 cat > "$TMP/par-plan.md" <<'EOF'
 # Par Plan
 ## Files to touch
@@ -238,24 +417,11 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUT=$(bash "$LINT" "$TMP/padded.md" || true)
-if printf '%s' "$OUT" | grep -q 'missing Command: Task 2'; then
+if printf '%s' "$OUT" | grepq -q 'missing Command: Task 2'; then
   echo "  ✓ plan-lint.sh names the Command-less task even when a sibling has extras"
 else
   echo "  ✗ plan-lint.sh let Task 1's extra Commands cover for Task 2"; fail=$((fail+1))
 fi
-cat > "$TMP/one-each.md" <<'EOF'
-# One Each Plan
-### Task 1: api
-- [ ] Files: api/users.py
-- [ ] Command: pytest api/
-### Task 2: ui
-- [ ] Files: ui/form.tsx
-- [ ] Command: npm test
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
 bash "$LINT" "$TMP/one-each.md" >/dev/null \
   && echo "  ✓ plan-lint.sh passes one Command per task" \
   || { echo "  ✗ plan-lint.sh rejected a plan with one Command per task"; fail=$((fail+1)); }
@@ -285,10 +451,10 @@ mk "$TMP/g-good.md" $'### Task 1: a\n- **Blocked by:** none' $'### Task 2: b\n- 
    $'### Task 3: c\n- **Blocked by:** none — builds against the mock (T2 does not gate it)' $'### Task 4: d\n- **Blocked by:** Task 2, Task 3'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-good.md" 2>&1) || RC=$?
 GOOD_OUT="$OUT"
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'graph resolves, no cycle (4 tasks)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'graph resolves, no cycle (4 tasks)' \
   && echo "  ✓ plan-lint.sh resolves a Blocked-by graph" \
   || { echo "  ✗ plan-lint.sh rejected a valid Blocked-by graph: $OUT"; fail=$((fail+1)); }
-echo "$OUT" | grep -q 'parallel candidates: Tasks 1, 3' \
+echo "$OUT" | grepq -q 'parallel candidates: Tasks 1, 3' \
   && echo "  ✓ plan-lint.sh names the roots as parallel candidates (aside after none ignored)" \
   || { echo "  ✗ plan-lint.sh missed the parallel-candidate advisory: $OUT"; fail=$((fail+1)); }
 
@@ -327,7 +493,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/asides-all.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'prefactor smell' \
+[ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'prefactor smell' \
   && echo "  ✓ plan-lint.sh resolves every blocker on a line with three parenthesised asides" \
   || { echo "  ✗ plan-lint.sh dropped a blocker behind an aside: $OUT"; fail=$((fail+1)); }
 
@@ -349,7 +515,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUT=$(bash "$LINT" "$TMP/asides-cycle.md" 2>&1) && RC=0 || RC=$?
-[ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'cycle among Tasks 1, 2' \
+[ "$RC" -ne 0 ] && echo "$OUT" | grepq -q 'cycle among Tasks 1, 2' \
   && echo "  ✓ plan-lint.sh catches a Blocked-by cycle hidden behind asides" \
   || { echo "  ✗ plan-lint.sh missed a cycle behind asides: $OUT"; fail=$((fail+1)); }
 
@@ -380,7 +546,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/em-dash-aside.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'graph resolves, no cycle (4 tasks)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'graph resolves, no cycle (4 tasks)' \
   && echo "  ✓ plan-lint.sh strips a trailing em-dash aside instead of reading its digits" \
   || { echo "  ✗ plan-lint.sh read digits out of an em-dash aside: $OUT"; fail=$((fail+1)); }
 
@@ -401,10 +567,10 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/none-uppercase.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'graph resolves, no cycle (1 tasks)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'graph resolves, no cycle (1 tasks)' \
   && echo "  ✓ plan-lint.sh treats Blocked by: NONE as no blockers" \
   || { echo "  ✗ plan-lint.sh did not treat NONE as no blockers: $OUT"; fail=$((fail+1)); }
-echo "$OUT" | grep -q 'names no task' \
+echo "$OUT" | grepq -q 'names no task' \
   && { echo "  ✗ plan-lint.sh flagged 'NONE - flagged' as naming no task: $OUT"; fail=$((fail+1)); } \
   || echo "  ✓ plan-lint.sh does not flag a none-ish Blocked by"
 
@@ -413,22 +579,22 @@ echo "$OUT" | grep -q 'names no task' \
 # none-ish value (none + reason, a bare dash) is silent.
 mk "$TMP/g-notask.md" $'### Task 1: a\n- **Blocked by:** none' $'### Task 2: b\n- **Blocked by:** after Task 1 lands'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-notask.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'Task 2 Blocked by "after Task 1 lands" names no task — start it with Task N, or write none' \
-  && echo "$OUT" | grep -q 'graph resolves, no cycle' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'Task 2 Blocked by "after Task 1 lands" names no task — start it with Task N, or write none' \
+  && echo "$OUT" | grepq -q 'graph resolves, no cycle' \
   && echo "  ✓ plan-lint.sh advises a Blocked by that names no task" \
   || { echo "  ✗ plan-lint.sh missed the names-no-task advisory: $OUT"; fail=$((fail+1)); }
 mk "$TMP/g-empty.md" $'### Task 1: a\n- **Blocked by:** none' $'### Task 2: b\n- **Blocked by:**'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-empty.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'Task 2 Blocked by "" names no task' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'Task 2 Blocked by "" names no task' \
   && echo "  ✓ plan-lint.sh advises an empty Blocked by" \
   || { echo "  ✗ plan-lint.sh missed the empty-value advisory: $OUT"; fail=$((fail+1)); }
 mk "$TMP/g-dash.md" $'### Task 1: a\n- **Blocked by:** —' $'### Task 2: b\n- **Blocked by:** - nothing gates it' \
    $'### Task 3: c\n- **Blocked by:** –' $'### Task 4: d\n- **Blocked by:** – nothing gates it'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-dash.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'names no task' \
+[ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'names no task' \
   && echo "  ✓ plan-lint.sh treats a bare dash (hyphen, em, en) Blocked by as none" \
   || { echo "  ✗ plan-lint.sh flagged a dash Blocked by: $OUT"; fail=$((fail+1)); }
-echo "$GOOD_OUT" | grep -q 'names no task' \
+echo "$GOOD_OUT" | grepq -q 'names no task' \
   && { echo "  ✗ plan-lint.sh flagged the g-good plan"; fail=$((fail+1)); } \
   || echo "  ✓ plan-lint.sh keeps 'none — reason' silent"
 # A dash whose reason names a task is a prose blocker, not none; "none" is a word.
@@ -442,7 +608,7 @@ RC=0; OUT=$(bash "$LINT" "$TMP/g-dashtask.md" 2>&1) || RC=$?
 LONG="pending the upstream review of the schema then go"
 mk "$TMP/g-long.md" $'### Task 1: a\n- **Blocked by:** none' "### Task 2: b"$'\n- **Blocked by:** '"$LONG"
 RC=0; OUT=$(bash "$LINT" "$TMP/g-long.md" 2>&1) || RC=$?
-echo "$OUT" | grep -qF "Blocked by \"${LONG:0:40}\" names no task" \
+echo "$OUT" | grepq -qF "Blocked by \"${LONG:0:40}\" names no task" \
   && echo "  ✓ plan-lint.sh cuts a long Blocked by value to 40 chars" \
   || { echo "  ✗ plan-lint.sh 40-char cut wrong: $OUT"; fail=$((fail+1)); }
 THAI=$'\340\271\201\340\270\245\340\270\260'
@@ -479,14 +645,14 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/prose-quotes-fields.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'graph resolves, no cycle (2 tasks)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'graph resolves, no cycle (2 tasks)' \
   && echo "  ✓ plan-lint.sh does not read a Blocked-by/Owner mention inside prose as the field" \
   || { echo "  ✗ plan-lint.sh let prose fool the graph scan: $OUT"; fail=$((fail+1)); }
 BOUT=$(bash "$LINT" --brief 2 "$TMP/prose-quotes-fields.md" 2>/dev/null)
 BB=$(printf '%s\n' "$BOUT" | awk '/^## Blocked by/{f=1;next} /^## /{f=0} f')
 TE=$(printf '%s\n' "$BOUT" | awk '/^## Test \/ evidence/{f=1;next} /^## /{f=0} f')
-printf '%s' "$BB" | grep -qxF 'Task 1' \
-  && printf '%s' "$TE" | grep -qF 'must not read' \
+printf '%s' "$BB" | grepq -qxF 'Task 1' \
+  && printf '%s' "$TE" | grepq -qF 'must not read' \
   && echo "  ✓ --brief keeps the prose in Test / evidence and Blocked by from the real field line only" \
   || { echo "  ✗ --brief let the prose line swallow or leak a field: Blocked by=$BB / Test-evidence=$TE"; fail=$((fail+1)); }
 
@@ -510,7 +676,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/prose-quotes-command.md" 2>&1) || RC=$?
-[ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'missing Command: Task 2' \
+[ "$RC" -ne 0 ] && echo "$OUT" | grepq -q 'missing Command: Task 2' \
   && echo "  ✓ plan-lint.sh does not read a prose mention of Command: as the field" \
   || { echo "  ✗ plan-lint.sh let prose fool the Command check: rc=$RC $OUT"; fail=$((fail+1)); }
 
@@ -533,7 +699,7 @@ Default: stop.
 EOF
 BOUT=$(bash "$LINT" --brief 1 "$TMP/bold-colon-outside.md" 2>/dev/null)
 GOALLINE=$(printf '%s\n' "$BOUT" | awk '/^## Goal/{f=1;next} /^## /{f=0} f')
-printf '%s' "$GOALLINE" | grep -qxF 'a working thing' \
+printf '%s' "$GOALLINE" | grepq -qxF 'a working thing' \
   && echo "  ✓ --brief strips a \`- **Label**: value\` field to the bare value" \
   || { echo "  ✗ --brief left the raw bulleted line as the field value: $GOALLINE"; fail=$((fail+1)); }
 
@@ -551,94 +717,105 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/star-bullet.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'every task carries a Command (1/1)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'every task carries a Command (1/1)' \
   && echo "  ✓ plan-lint.sh accepts an asterisk-bulleted field line" \
   || { echo "  ✗ plan-lint.sh missed an asterisk-bulleted Command: rc=$RC $OUT"; fail=$((fail+1)); }
 
 mk "$TMP/g-ref.md" $'### Task 1: a\n- Blocked by: none' $'### Task 2: b\n- Blocked by: Task 7'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-ref.md" 2>&1) || RC=$?
-[ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'blocked by Task 7 — no such task' && ! echo "$OUT" | grep -q 'cycle' \
+[ "$RC" -ne 0 ] && echo "$OUT" | grepq -q 'blocked by Task 7 — no such task' && ! echo "$OUT" | grepq -q 'cycle' \
   && echo "  ✓ plan-lint.sh catches an unresolved Blocked-by ref (and does not call it a cycle)" \
   || { echo "  ✗ unresolved ref handling: rc=$RC $OUT"; fail=$((fail+1)); }
 
 mk "$TMP/g-cycle.md" $'### Task 1: a\n- Blocked by: Task 3' $'### Task 2: b\n- Blocked by: Task 1' $'### Task 3: c\n- Blocked by: Task 2'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-cycle.md" 2>&1) || RC=$?
-if echo "$OUT" | grep -q 'cycle among Tasks 1, 2, 3'; then
+if echo "$OUT" | grepq -q 'cycle among Tasks 1, 2, 3'; then
   echo "  ✓ plan-lint.sh catches a Blocked-by cycle"
 else echo "  ✗ plan-lint.sh missed a 3-task cycle"; fail=$((fail+1)); fi
 
 mk "$TMP/g-mixed.md" $'### T1 — a\n- Blocked by: none' $'### T2 — b'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-mixed.md" 2>&1) || RC=$?
-if echo "$OUT" | grep -q 'Task 2 has no Blocked by (other tasks do)'; then
+if echo "$OUT" | grepq -q 'Task 2 has no Blocked by (other tasks do)'; then
   echo "  ✓ plan-lint.sh flags a task missing Blocked by once any task has it"
 else echo "  ✗ plan-lint.sh passed a half-graphed plan"; fail=$((fail+1)); fi
 
 mk "$TMP/g-theads.md" $'### T1 — a\n- Blocked by: none' $'### T2 — b\n- Blocked by: T1'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-theads.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'Command (2/2)' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'Command (2/2)' \
   && echo "  ✓ plan-lint.sh accepts ### TN — headings as tasks" \
   || { echo "  ✗ plan-lint.sh still rejects ### TN — headings: $OUT"; fail=$((fail+1)); }
 
 mk "$TMP/g-dup.md" $'### Task 1: a\n- Blocked by: none' $'### Task 1: a again\n- Blocked by: none'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-dup.md" 2>&1) || RC=$?
-if echo "$OUT" | grep -q 'duplicate task id 1'; then
+if echo "$OUT" | grepq -q 'duplicate task id 1'; then
   echo "  ✓ plan-lint.sh catches a duplicate task id"
 else echo "  ✗ plan-lint.sh passed two tasks numbered 1"; fail=$((fail+1)); fi
 
 mk "$TMP/g-none.md" $'### Task 1: a' $'### Task 2: b'
 RC=0; OUT=$(bash "$LINT" "$TMP/g-none.md" 2>&1) || RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'no Blocked by fields' \
+[ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'no Blocked by fields' \
   && echo "  ✓ plan-lint.sh advises (not fails) a legacy plan with no Blocked by at all" \
   || { echo "  ✗ legacy plan handling: rc=$RC $OUT"; fail=$((fail+1)); }
 
-# ── A task block shaped like the plan template: lint passes, --brief carries each label ──
-cat > "$TMP/tpl-shape.md" <<'EOF'
-# Plan
-
-## Tracks
-- a — one: Task 1 · branch tpl/a-one
-
-## Tasks
-
-### Task 1: build the thing
-- **Delivers:** the thing works
-- **Blocked by:** none
-- **Track:** a
-- [ ] **Files:** `src/thing.sh`
-- **Read first:** `src/other.sh`
-- [ ] **Change:** edit it
-- [ ] **Test / evidence:** a test at the CLI seam
-- **Proof:** it prints ok :: `bash src/thing.sh`
-- [ ] **Expected failing signal:** prints nothing
-- [ ] **Command:** `bash tests/thing.sh`
-- **Owner:** rolepod-builder
-- **Done when:** the Command passes
-- **On fail:** stop
-
-## Parallel layout
-Sequential — single owner.
-
-## High-risk surfaces touched
-None.
-
-## Failure policy
-Default: stop.
-EOF
+# ── The real plan template's Task 1 block, placeholders filled: lint passes, --brief carries each label ──
+# Each template line is kept as written; only its `<...>` placeholder(s) become a fixed
+# value, so the `- [ ]` prefix, the label text and the Proof `::` come from core/. A line
+# no rule fills (a renamed label) prints UNFILLED and fails the case, as does a template
+# that no longer holds exactly 13 field lines.
+TPL="$REPO_DIR/core/skills/write-plan/templates/plan-template.md"
+awk '
+  function fill(line, v1, v2,   n, s, e) {
+    n = 0
+    while ((s = index(line, "<")) > 0) {
+      n++
+      e = index(substr(line, s), ">")
+      if (e == 0) { line = substr(line, 1, s-1) (n == 1 ? v1 : v2); break }
+      line = substr(line, 1, s-1) (n == 1 ? v1 : v2) substr(line, s+e)
+    }
+    sub(/ \(optional\)$/, "", line)
+    return line
+  }
+  /^### Task 1:/ { on=1; print "### Task 1: build the thing"; next }
+  /^### Task 2:/ { on=0 }
+  !on || /^[ \t]/ || /^$/ { next }
+  /\*\*Delivers:\*\*/          { print fill($0, "the thing works"); next }
+  /\*\*Blocked by:\*\*/        { print fill($0, "none"); next }
+  /\*\*Track:\*\*/             { print fill($0, "a"); next }
+  /\*\*Files:\*\*/             { print fill($0, "`src/thing.sh`"); next }
+  /\*\*Read first:\*\*/        { print fill($0, "`src/other.sh`"); next }
+  /\*\*Change:\*\*/            { print fill($0, "edit it"); next }
+  /\*\*Test \/ evidence:\*\*/  { print fill($0, "a test at the CLI seam"); next }
+  /\*\*Proof:\*\*/             { print fill($0, "it prints ok", "bash src/thing.sh"); next }
+  /\*\*Expected failing signal:\*\*/ { print fill($0, "prints nothing"); next }
+  /\*\*Command:\*\*/           { print fill($0, "bash tests/thing.sh"); next }
+  /\*\*Owner:\*\*/             { print fill($0, "rolepod-builder"); next }
+  /\*\*Done when:\*\*/         { print fill($0, "the Command passes"); next }
+  /\*\*On fail:\*\*/           { print fill($0, "stop"); next }
+  { print "UNFILLED: " $0 }
+' "$TPL" > "$TMP/tpl-block.md"
+{
+  printf '# Plan\n\n## Tracks\n- a — one: Task 1 · branch tpl/a-one\n\n## Tasks\n\n'
+  cat "$TMP/tpl-block.md"
+  printf '\n## Parallel layout\nSequential — single owner.\n\n## High-risk surfaces touched\nNone.\n\n## Failure policy\nDefault: stop.\n'
+} > "$TMP/tpl-shape.md"
+TPL_FIELDS=$(grep -c '^- ' "$TMP/tpl-block.md" || true)
 RC=0; OUT=$(bash "$LINT" "$TMP/tpl-shape.md" 2>&1) || RC=$?
 TBRC=0; TB=$(bash "$LINT" --brief 1 "$TMP/tpl-shape.md" 2>&1) || TBRC=$?
-if [ "$RC" -eq 0 ] && [ "$TBRC" -eq 0 ] && echo "$OUT" | grep -q 'every task carries a Command (1/1)' \
-  && printf '%s\n' "$TB" | grep -qxF 'the thing works' \
-  && printf '%s\n' "$TB" | grep -qxF -- '- src/thing.sh' \
-  && printf '%s\n' "$TB" | grep -qxF '`bash tests/thing.sh`' \
-  && printf '%s\n' "$TB" | grep -qxF '`bash src/thing.sh`' \
-  && printf '%s\n' "$TB" | grep -qxF 'prints nothing'; then
+if [ "$RC" -eq 0 ] && [ "$TBRC" -eq 0 ] && echo "$OUT" | grepq -q 'every task carries a Command (1/1)' \
+  && ! grep -q '^UNFILLED:' "$TMP/tpl-block.md" && [ "$TPL_FIELDS" -eq 13 ] \
+  && printf '%s\n' "$TB" | grepq -qxF 'the thing works' \
+  && printf '%s\n' "$TB" | grepq -qxF -- '- src/thing.sh' \
+  && printf '%s\n' "$TB" | grepq -qxF 'bash tests/thing.sh' \
+  && printf '%s\n' "$TB" | grepq -qxF '`bash src/thing.sh`' \
+  && printf '%s\n' "$TB" | grepq -qxF 'prints nothing'; then
   echo "  ✓ plan-lint.sh passes a task block in the plan-template shape and --brief reads its Delivers, Files, Command, Proof and failing-signal labels"
 else echo "  ✗ plan-lint.sh mishandled a plan-template task block rc=$RC brief-rc=$TBRC: $OUT --brief: $TB"; fail=$((fail+1)); fi
 grep -v 'Command:' "$TMP/tpl-shape.md" > "$TMP/tpl-nocmd.md"
 RC=0; OUT=$(bash "$LINT" "$TMP/tpl-nocmd.md" 2>&1) || RC=$?
-if [ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'missing Command: Task 1'; then
+if [ "$RC" -ne 0 ] && echo "$OUT" | grepq -q 'missing Command: Task 1'; then
   echo "  ✓ plan-lint.sh rejects a plan-template task block that lacks its Command label"
 else echo "  ✗ plan-lint.sh passed a template-shaped task block with no Command rc=$RC: $OUT"; fail=$((fail+1)); fi
+# @@SLICE@@
 # ── Advisories — prefactor smell + nothing to dispatch ────────
 # Both are ADVISORY: never fail, exit code unchanged either way.
 mkf() { # $1 = file, $2.. = task blocks (heading, Blocked by, Files, Owner)
@@ -653,8 +830,8 @@ mkf "$TMP/pf-no-edge.md" \
   $'### Task 2: b\n- Blocked by: none\n- [ ] Files: `scripts/x.sh`' \
   $'### Task 3: c\n- Blocked by: none\n- [ ] Files: `scripts/x.sh`'
 RC=0; OUT=$(bash "$LINT" "$TMP/pf-no-edge.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'prefactor smell: `scripts/x.sh` in Task 1 and Task 2 with no edge' \
-  && echo "$OUT" | grep -q 'plan-lint: PASS'; then
+if [ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'prefactor smell: `scripts/x.sh` in Task 1 and Task 2 with no edge' \
+  && echo "$OUT" | grepq -q 'plan-lint: PASS'; then
   echo "  ✓ plan-lint.sh advises a prefactor smell for a shared file with no edge (exit 0)"
 else
   echo "  ✗ prefactor-smell advisory missing or wrong exit: rc=$RC $OUT"; fail=$((fail+1))
@@ -666,7 +843,7 @@ mkf "$TMP/pf-chained.md" \
   $'### Task 2: b\n- Blocked by: Task 1\n- [ ] Files: `scripts/x.sh`' \
   $'### Task 3: c\n- Blocked by: Task 2\n- [ ] Files: `scripts/x.sh`'
 RC=0; OUT=$(bash "$LINT" "$TMP/pf-chained.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'prefactor smell'; then
+if [ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'prefactor smell'; then
   echo "  ✓ plan-lint.sh stays silent once the shared-file tasks are chained"
 else
   echo "  ✗ plan-lint.sh still flagged a prefactor smell once tasks were chained: rc=$RC $OUT"; fail=$((fail+1))
@@ -696,8 +873,8 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/lead-3.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'every Owner is Lead (3 tasks) — nothing to dispatch' \
-  && echo "$OUT" | grep -q 'plan-lint: PASS'; then
+if [ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'every Owner is Lead (3 tasks) — nothing to dispatch' \
+  && echo "$OUT" | grepq -q 'plan-lint: PASS'; then
   echo "  ✓ plan-lint.sh advises nothing-to-dispatch when every Owner is Lead (exit 0)"
 else
   echo "  ✗ nothing-to-dispatch advisory missing or wrong exit: rc=$RC $OUT"; fail=$((fail+1))
@@ -722,7 +899,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/lead-2.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'nothing to dispatch'; then
+if [ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'nothing to dispatch'; then
   echo "  ✓ plan-lint.sh stays silent on a 2-task all-Lead plan (below the floor)"
 else
   echo "  ✗ plan-lint.sh flagged nothing-to-dispatch below the 3-task floor: rc=$RC $OUT"; fail=$((fail+1))
@@ -780,15 +957,15 @@ Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/shipped-shape.md" 2>&1) || RC=$?
 if [ "$RC" -eq 0 ] \
-  && echo "$OUT" | grep -q 'prefactor smell: `scripts/cross-family.sh` in Task 3 and Task 5' \
-  && echo "$OUT" | grep -q 'every Owner is Lead (8 tasks) — nothing to dispatch' \
-  && echo "$OUT" | grep -q 'plan-lint: PASS'; then
+  && echo "$OUT" | grepq -q 'prefactor smell: `scripts/cross-family.sh` in Task 3 and Task 5' \
+  && echo "$OUT" | grepq -q 'every Owner is Lead (8 tasks) — nothing to dispatch' \
+  && echo "$OUT" | grepq -q 'plan-lint: PASS'; then
   echo "  ✓ plan-lint.sh fires both advisories on a shipped-shaped 8-task plan (exit 0)"
 else
   echo "  ✗ shipped-shaped plan missed an advisory or changed exit code: rc=$RC $OUT"; fail=$((fail+1))
 fi
 # The same fixture must NOT flag a connected pair (Task 2 reaches everything).
-if echo "$OUT" | grep -qE 'prefactor smell: `scripts/cross-family\.sh` in Task 2 and'; then
+if echo "$OUT" | grepq -qE 'prefactor smell: `scripts/cross-family\.sh` in Task 2 and'; then
   echo "  ✗ plan-lint.sh flagged Task 2, which blocks every other file-sharing task"; fail=$((fail+1))
 else
   echo "  ✓ plan-lint.sh does not flag a task pair the graph already connects"
@@ -819,10 +996,10 @@ Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/legacy-no-graph.md" 2>&1) || RC=$?
 if [ "$RC" -eq 0 ] \
-  && echo "$OUT" | grep -q 'no Blocked by fields' \
-  && echo "$OUT" | grep -q 'prefactor smell: `scripts/x.sh` in Task 1 and Task 2' \
-  && echo "$OUT" | grep -q 'every Owner is Lead (3 tasks)' \
-  && echo "$OUT" | grep -q 'plan-lint: PASS'; then
+  && echo "$OUT" | grepq -q 'no Blocked by fields' \
+  && echo "$OUT" | grepq -q 'prefactor smell: `scripts/x.sh` in Task 1 and Task 2' \
+  && echo "$OUT" | grepq -q 'every Owner is Lead (3 tasks)' \
+  && echo "$OUT" | grepq -q 'plan-lint: PASS'; then
   echo "  ✓ plan-lint.sh fires both advisories on a plan with no Blocked-by graph at all"
 else
   echo "  ✗ a legacy plan with no Blocked-by field lost one or both advisories: rc=$RC $OUT"; fail=$((fail+1))
@@ -852,7 +1029,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/missing-owner-line.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'nothing to dispatch'; then
+if [ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'nothing to dispatch'; then
   echo "  ✓ plan-lint.sh stays silent when one task carries no Owner: line at all"
 else
   echo "  ✗ plan-lint.sh advised nothing-to-dispatch despite a Owner-less task: rc=$RC $OUT"; fail=$((fail+1))
@@ -937,9 +1114,9 @@ Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/bare-shipped-shape.md" 2>&1) || RC=$?
 if [ "$RC" -eq 0 ] \
-  && echo "$OUT" | grep -q 'prefactor smell: `scripts/cross-family.sh` in Task 3 and Task 5' \
-  && echo "$OUT" | grep -q 'every Owner is Lead (8 tasks) — nothing to dispatch' \
-  && echo "$OUT" | grep -q 'plan-lint: PASS'; then
+  && echo "$OUT" | grepq -q 'prefactor smell: `scripts/cross-family.sh` in Task 3 and Task 5' \
+  && echo "$OUT" | grepq -q 'every Owner is Lead (8 tasks) — nothing to dispatch' \
+  && echo "$OUT" | grepq -q 'plan-lint: PASS'; then
   echo "  ✓ plan-lint.sh reads bare (non-backticked) Files: paths — both advisories fire"
 else
   echo "  ✗ bare-path shipped-shaped plan missed an advisory: rc=$RC $OUT"; fail=$((fail+1))
@@ -971,7 +1148,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/bare-chained.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'prefactor smell'; then
+if [ "$RC" -eq 0 ] && ! echo "$OUT" | grepq -q 'prefactor smell'; then
   echo "  ✓ plan-lint.sh stays silent on chained bare-path tasks (filler words ignored)"
 else
   echo "  ✗ plan-lint.sh flagged a prefactor smell on chained bare-path tasks: rc=$RC $OUT"; fail=$((fail+1))
@@ -999,7 +1176,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 RC=0; OUT=$(bash "$LINT" "$TMP/bare-slashless.md" 2>&1) || RC=$?
-if [ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'prefactor smell: `foo.sh` in Task 1 and Task 2'; then
+if [ "$RC" -eq 0 ] && echo "$OUT" | grepq -q 'prefactor smell: `foo.sh` in Task 1 and Task 2'; then
   echo "  ✓ plan-lint.sh catches a slashless bare path via the extension branch alone"
 else
   echo "  ✗ a slashless extension-only bare path was not caught: rc=$RC $OUT"; fail=$((fail+1))
@@ -1019,67 +1196,6 @@ if [ "$OUT" = "$EXPECTED_PLAIN" ]; then
 else
   echo "  ✗ plain plan-lint.sh output changed:"; diff <(printf '%s' "$EXPECTED_PLAIN") <(printf '%s' "$OUT"); fail=$((fail+1))
 fi
-
-cat > "$TMP/brief-plan.md" <<'EOF'
-# Brief Plan
-
-## Source spec
-docs/specs/brief-2026-09-17.md
-
-## Files to touch
-- `api/users.py` — endpoint
-- `ui/form.tsx` — form
-- `docs/readme.md` — docs
-
-## Tasks
-
-### Task 1: api endpoint
-- **Delivers:** users can list via API.
-- **Blocked by:** none
-- [ ] **Files:** `api/users.py`
-- [ ] **Change:** add GET /users
-- [ ] **Test / evidence:** pytest api/
-- [ ] **Command:** pytest api/
-- **Owner:** backend-developer
-- **Done when:** pytest passes
-
-### Task 2: form UI
-- **Delivers:** users can submit the form.
-- **Blocked by:** Task 1
-- [ ] **Read first:** ui/existing-form.tsx for the pattern
-- [ ] **Files:** `ui/form.tsx`
-- [ ] **Change:** wire form to API
-- [ ] **Test / evidence:** vitest ui/
-- [ ] **Command:** npm test
-- **Owner:** frontend-developer
-- **Done when:** npm test passes
-
-### Task 3: docs
-- **Delivers:** docs describe the endpoint.
-- **Blocked by:** Task 1
-- [ ] **Files:** `docs/readme.md`
-- [ ] **Change:** write docs
-- [ ] **Command:** true
-- **Owner:** content-strategist (dev)
-- **Done when:** docs read fine
-
-## Parallel layout
-Parallel — contract: `brief-contract.md`
-
-## Failure policy
-Default: stop.
-EOF
-cat > "$TMP/brief-contract.md" <<'EOF'
-# Brief Contract
-
-## File ownership
-- `backend-developer (T1)`: `api/users.py`
-- `frontend-developer (T2)`: `ui/form.tsx`, `ui/existing-form.tsx`
-- `content-strategist (T3)`: `docs/readme.md`
-
-## Do-not-touch list
-`scripts/release.sh`, `lib/secrets.env`
-EOF
 
 # (1) --brief 2 with a contract: headings in order, Goal/Command verbatim,
 # Files allowed = task Files ∪ contract slice, Files forbidden = the rest.
@@ -1106,30 +1222,30 @@ if [ "$RC" -eq 0 ] && [ "$GOT_HEADINGS" = "$EXPECTED_HEADINGS" ]; then
 else
   echo "  ✗ --brief heading order wrong: rc=$RC"; diff <(printf '%s' "$EXPECTED_HEADINGS") <(printf '%s' "$GOT_HEADINGS"); fail=$((fail+1))
 fi
-if printf '%s\n' "$OUT" | grep -q '^# Task 2: form UI$' \
-  && printf '%s\n' "$OUT" | grep -A1 '^## Goal' | grep -q 'users can submit the form\.' \
-  && printf '%s\n' "$OUT" | grep -A1 '^## Command' | grep -q '^npm test$'; then
+if printf '%s\n' "$OUT" | grepq -q '^# Task 2: form UI$' \
+  && printf '%s\n' "$OUT" | grep -A1 '^## Goal' | grepq -q 'users can submit the form\.' \
+  && printf '%s\n' "$OUT" | grep -A1 '^## Command' | grepq -q '^npm test$'; then
   echo "  ✓ plan-lint.sh --brief prints the title and Goal/Command verbatim"
 else
   echo "  ✗ --brief title/Goal/Command wrong: $OUT"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUT" | grep -A1 '^## Read first' | grep -q 'ui/existing-form.tsx for the pattern'; then
+if printf '%s\n' "$OUT" | grep -A1 '^## Read first' | grepq -q 'ui/existing-form.tsx for the pattern'; then
   echo "  ✓ plan-lint.sh --brief prints a Read first field when the task has one"
 else
   echo "  ✗ --brief missed the Read first field: $OUT"; fail=$((fail+1))
 fi
 ALLOWED=$(printf '%s\n' "$OUT" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED" | grep -qF -- '- ui/form.tsx' && printf '%s\n' "$ALLOWED" | grep -qF -- '- ui/existing-form.tsx'; then
+if printf '%s\n' "$ALLOWED" | grepq -qF -- '- ui/form.tsx' && printf '%s\n' "$ALLOWED" | grepq -qF -- '- ui/existing-form.tsx'; then
   echo "  ✓ plan-lint.sh --brief unions the task Files with the contract owner slice"
 else
   echo "  ✗ --brief Files allowed missing the contract slice: $ALLOWED"; fail=$((fail+1))
 fi
 FORBIDDEN=$(printf '%s\n' "$OUT" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN" | grep -qF -- '- api/users.py' \
-  && printf '%s\n' "$FORBIDDEN" | grep -qF -- '- docs/readme.md' \
-  && printf '%s\n' "$FORBIDDEN" | grep -qF -- '- scripts/release.sh' \
-  && printf '%s\n' "$FORBIDDEN" | grep -qF -- '- lib/secrets.env' \
-  && printf '%s\n' "$FORBIDDEN" | grep -qF -- '- everything else'; then
+if printf '%s\n' "$FORBIDDEN" | grepq -qF -- '- api/users.py' \
+  && printf '%s\n' "$FORBIDDEN" | grepq -qF -- '- docs/readme.md' \
+  && printf '%s\n' "$FORBIDDEN" | grepq -qF -- '- scripts/release.sh' \
+  && printf '%s\n' "$FORBIDDEN" | grepq -qF -- '- lib/secrets.env' \
+  && printf '%s\n' "$FORBIDDEN" | grepq -qF -- '- everything else'; then
   echo "  ✓ plan-lint.sh --brief lists the other tasks' paths + do-not-touch as forbidden"
 else
   echo "  ✗ --brief Files forbidden wrong: $FORBIDDEN"; fail=$((fail+1))
@@ -1169,11 +1285,11 @@ cat > "$EX/contract.md" <<'EOF'
 EOF
 OUT_EX=$(cd "$EX" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || true
 FORBIDDEN_EX=$(printf '%s\n' "$OUT_EX" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN_EX" | grep -qxF -- "- lib/skills/** except Task 4's four files" \
-  && printf '%s\n' "$FORBIDDEN_EX" | grep -qxF -- '- lib/agents/**' \
-  && printf '%s\n' "$FORBIDDEN_EX" | grep -qxF -- '- hooks/precommit-gate.sh' \
-  && printf '%s\n' "$FORBIDDEN_EX" | grep -qxF -- '- docs/plans/**' \
-  && ! printf '%s\n' "$FORBIDDEN_EX" | grep -qxF -- '- lib/skills/**'; then
+if printf '%s\n' "$FORBIDDEN_EX" | grepq -qxF -- "- lib/skills/** except Task 4's four files" \
+  && printf '%s\n' "$FORBIDDEN_EX" | grepq -qxF -- '- lib/agents/**' \
+  && printf '%s\n' "$FORBIDDEN_EX" | grepq -qxF -- '- hooks/precommit-gate.sh' \
+  && printf '%s\n' "$FORBIDDEN_EX" | grepq -qxF -- '- docs/plans/**' \
+  && ! printf '%s\n' "$FORBIDDEN_EX" | grepq -qxF -- '- lib/skills/**'; then
   echo "  ✓ --brief Files forbidden keeps a do-not-touch exception clause with its glob"
 else
   echo "  ✗ --brief Files forbidden dropped the exception clause: $FORBIDDEN_EX"; fail=$((fail+1))
@@ -1216,11 +1332,11 @@ cat > "$EY/contract.md" <<'EOF'
 EOF
 OUT_EY=$(cd "$EY" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || true
 FORBIDDEN_EY=$(printf '%s\n' "$OUT_EY" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN_EY" | grep -qxF -- '- plugins/**' \
-  && printf '%s\n' "$FORBIDDEN_EY" | grep -qxF -- '- lib/skills/** except SKILL.md' \
-  && printf '%s\n' "$FORBIDDEN_EY" | grep -qxF -- '- hooks/precommit-gate.sh' \
-  && ! printf '%s\n' "$FORBIDDEN_EY" | grep -qF -- 'an owner never runs' \
-  && ! printf '%s\n' "$FORBIDDEN_EY" | grep -qxF -- '- lib/skills/** except SKILL'; then
+if printf '%s\n' "$FORBIDDEN_EY" | grepq -qxF -- '- plugins/**' \
+  && printf '%s\n' "$FORBIDDEN_EY" | grepq -qxF -- '- lib/skills/** except SKILL.md' \
+  && printf '%s\n' "$FORBIDDEN_EY" | grepq -qxF -- '- hooks/precommit-gate.sh' \
+  && ! printf '%s\n' "$FORBIDDEN_EY" | grepq -qF -- 'an owner never runs' \
+  && ! printf '%s\n' "$FORBIDDEN_EY" | grepq -qxF -- '- lib/skills/** except SKILL'; then
   echo "  ✓ --brief Files forbidden never truncates an exception clause mid-sentence at a stray backtick"
 else
   echo "  ✗ --brief Files forbidden mangled an exception clause: $FORBIDDEN_EY"; fail=$((fail+1))
@@ -1264,14 +1380,15 @@ cat > "$EZ/contract.md" <<'EOF'
 EOF
 OUT_EZ=$(cd "$EZ" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || true
 FORBIDDEN_EZ=$(printf '%s\n' "$OUT_EZ" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN_EZ" | grep -qxF -- '- make render' \
-  && ! printf '%s\n' "$FORBIDDEN_EZ" | grep -qxF -- '- make render )'; then
+if printf '%s\n' "$FORBIDDEN_EZ" | grepq -qxF -- '- make render' \
+  && ! printf '%s\n' "$FORBIDDEN_EZ" | grepq -qxF -- '- make render )'; then
   echo "  ✓ --brief Files forbidden ends a clause at an unmatched close-paren (was: - make render ))"
 else
   echo "  ✗ --brief Files forbidden kept a stray close-paren: $FORBIDDEN_EZ"; fail=$((fail+1))
 fi
 rm -rf "$EZ"
 
+# @@SLICE@@
 # ── --brief Files forbidden: a `;` ends a clause like a
 # `,` — the do-not-touch line below is copied verbatim from the
 # write-prototype cohesion contract (same reason as above — a synthetic
@@ -1306,8 +1423,8 @@ cat > "$FA/contract.md" <<'EOF'
 EOF
 OUT_FA=$(cd "$FA" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || true
 FORBIDDEN_FA=$(printf '%s\n' "$OUT_FA" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN_FA" | grep -qxF -- '- adapters/' \
-  && ! printf '%s\n' "$FORBIDDEN_FA" | grep -qF -- 'rendered trees'; then
+if printf '%s\n' "$FORBIDDEN_FA" | grepq -qxF -- '- adapters/' \
+  && ! printf '%s\n' "$FORBIDDEN_FA" | grepq -qF -- 'rendered trees'; then
   echo "  ✓ --brief Files forbidden ends a clause at a semicolon like a comma (was: - adapters/ ; the rendered trees ...)"
 else
   echo "  ✗ --brief Files forbidden kept the semicolon prose: $FORBIDDEN_FA"; fail=$((fail+1))
@@ -1316,57 +1433,43 @@ rm -rf "$FA"
 
 # (2) prose-only task (Task 3, docs/readme.md only) → Reviewers = none.
 OUT3=$(bash "$LINT" --brief 3 "$TMP/brief-plan.md" "$TMP/brief-contract.md")
-if printf '%s\n' "$OUT3" | grep -A1 '^## Reviewers' | grep -qF '`none`'; then
+if printf '%s\n' "$OUT3" | grep -A1 '^## Reviewers' | grepq -qF '`none`'; then
   echo "  ✓ plan-lint.sh --brief sets Reviewers to none on a prose-only task"
 else
   echo "  ✗ --brief prose-only Reviewers wrong: $OUT3"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUT3" | grep -A1 '^## Tier' | grep -qF 'R1 (docs-only)'; then
+if printf '%s\n' "$OUT3" | grep -A1 '^## Tier' | grepq -qF 'R1 (docs-only)'; then
   echo "  ✓ plan-lint.sh --brief sets Tier to R1 (docs-only) on a prose-only task"
 else
   echo "  ✗ --brief prose-only Tier wrong: $OUT3"; fail=$((fail+1))
 fi
 
-# (3) a task whose Files include src/auth/login.ts → security-engineer appended.
-cat > "$TMP/brief-auth.md" <<'EOF'
-### Task 1: auth
-- **Delivers:** users can log in.
-- **Blocked by:** none
-- [ ] **Files:** `src/auth/login.ts`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
+# (3) a task whose Files include src/auth/login.ts → security-engineer appended
+# ($TMP/brief-auth.md, built in the prelude).
 # Workflow intensity is carried by the active session environment, not read
 # from config again by a later plan-lint invocation.
 OUTSTD=$(cd "$TMP" && ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=default bash "$LINT" --brief 1 "$TMP/brief-auth.md")
-HOME_FULL="$TMP/home-full"; mkdir -p "$HOME_FULL/.rolepod"
-printf '{"workflow":{"mode":"full"}}\n' > "$HOME_FULL/.rolepod/config.json"
 OUTA=$(cd "$TMP" && HOME="$HOME_FULL" ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/brief-auth.md")
 STD_REV=$(printf '%s\n' "$OUTSTD" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
 FULL_REV=$(printf '%s\n' "$OUTA" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
-if ! printf '%s\n' "$STD_REV" | grep -qi 'adversarial' \
-  && ! printf '%s\n' "$OUTSTD" | grep -qi 'adversarial pass' \
-  && printf '%s\n' "$STD_REV" | sed -n '1p' | grep -qF '`rolepod-reviewer` `lens: security` (depth: checklist' \
-  && printf '%s\n' "$STD_REV" | grep -qF 'lens: spec' && printf '%s\n' "$STD_REV" | grep -qF 'lens: standards' \
+if ! printf '%s\n' "$STD_REV" | grepq -qi 'adversarial' \
+  && ! printf '%s\n' "$OUTSTD" | grepq -qi 'adversarial pass' \
+  && printf '%s\n' "$STD_REV" | sed -n '1p' | grepq -qF '`rolepod-reviewer` `lens: security` (depth: checklist' \
+  && printf '%s\n' "$STD_REV" | grepq -qF 'lens: spec' && printf '%s\n' "$STD_REV" | grepq -qF 'lens: standards' \
   && [ "$(printf '%s\n' "$STD_REV" | grep -c .)" -eq 1 ] \
-  && ! printf '%s\n' "$STD_REV" | grep -q 'Round 2+' \
-  && ! printf '%s\n' "$STD_REV" | grep -q 'Default to reject' \
-  && printf '%s\n' "$OUTSTD" | grep -qxF 'Workflow mode: standard (default)'; then
+  && ! printf '%s\n' "$STD_REV" | grepq -q 'Round 2+' \
+  && ! printf '%s\n' "$STD_REV" | grepq -q 'Default to reject' \
+  && printf '%s\n' "$OUTSTD" | grepq -qxF 'Workflow mode: standard (default)'; then
   echo "  ✓ plan-lint.sh --brief R4 in standard: one Reviewers line — checklist security + two lenses, no adversarial, mode line"
 else
   echo "  ✗ --brief R4 standard Reviewers wrong: $STD_REV"; fail=$((fail+1))
 fi
-if printf '%s\n' "$FULL_REV" | grep -qF '`rolepod-reviewer` `lens: security` (depth: full' \
-  && printf '%s\n' "$FULL_REV" | grep -qF 'the adversarial pass' \
+if printf '%s\n' "$FULL_REV" | grepq -qF '`rolepod-reviewer` `lens: security` (depth: full' \
+  && printf '%s\n' "$FULL_REV" | grepq -qF 'the adversarial pass' \
   && [ "$(printf '%s\n' "$FULL_REV" | grep -c .)" -eq 1 ] \
-  && ! printf '%s\n' "$FULL_REV" | grep -q 'Round 2+' \
-  && ! printf '%s\n' "$FULL_REV" | grep -q 'Default to reject' \
-  && printf '%s\n' "$OUTA" | grep -qxF 'Workflow mode: full (global)'; then
+  && ! printf '%s\n' "$FULL_REV" | grepq -q 'Round 2+' \
+  && ! printf '%s\n' "$FULL_REV" | grepq -q 'Default to reject' \
+  && printf '%s\n' "$OUTA" | grepq -qxF 'Workflow mode: full (global)'; then
   echo "  ✓ plan-lint.sh --brief R4 in full mode: one Reviewers line — depth full, adversarial, mode line"
 else
   echo "  ✗ --brief R4 full Reviewers wrong: $FULL_REV"; fail=$((fail+1))
@@ -1392,38 +1495,38 @@ OUTPROF=$(brief_in "$LINT" "$HOME_PROF" CLAUDE_CODE_SESSION_ID=sess-A1)
 OUTPROF_I=$(brief_in "$RM_COPY/write-plan/scripts/plan-lint.sh" "$HOME_PROF" CLAUDE_CODE_SESSION_ID=sess-A1)
 OUTCFG=$(brief_in "$LINT" "$HOME_STD" CLAUDE_CODE_SESSION_ID=sess-none)
 OUTCFG_I=$(brief_in "$RM_COPY/write-plan/scripts/plan-lint.sh" "$HOME_STD")
-if printf '%s\n' "$OUTNR" | grep -qxF 'Workflow mode: lite (default)' || printf '%s\n' "$OUTNR" | grep -qxF 'Workflow mode: lite (uncaptured)'; then
+if printf '%s\n' "$OUTNR" | grepq -qxF 'Workflow mode: lite (default)' || printf '%s\n' "$OUTNR" | grepq -qxF 'Workflow mode: lite (uncaptured)'; then
   echo "  ✓ plan-lint.sh --brief falls back to lite with no env, profile or config"
 else
   echo "  ✗ --brief without profile or config: $(printf '%s\n' "$OUTNR" | grep -A2 '^## Tier')"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTPROF" | grep -qxF 'Workflow mode: full (global)' \
-  && printf '%s\n' "$OUTPROF" | grep -qF '`lens: security` (depth: full' \
-  && printf '%s\n' "$OUTPROF" | grep -qF 'the adversarial pass' \
+if printf '%s\n' "$OUTPROF" | grepq -qxF 'Workflow mode: full (global)' \
+  && printf '%s\n' "$OUTPROF" | grepq -qF '`lens: security` (depth: full' \
+  && printf '%s\n' "$OUTPROF" | grepq -qF 'the adversarial pass' \
   && [ "$(printf '%s\n' "$OUTPROF_I" | /usr/bin/grep -c '^Workflow mode: full (global)')" -eq 1 ]; then
   echo "  ✓ plan-lint.sh --brief reads the CLAUDE_CODE_SESSION_ID profile (repo + installed layout): full R4 set"
 else
   echo "  ✗ --brief profile mode: $(printf '%s\n' "$OUTPROF" | grep -A2 '^## Tier')"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTCFG" | grep -q '^Workflow mode: standard (' \
-  && printf '%s\n' "$OUTCFG_I" | grep -q '^Workflow mode: standard (' \
-  && printf '%s\n' "$OUTCFG" | grep -qF '`lens: security` (depth: checklist' \
-  && ! printf '%s\n' "$OUTCFG" | grep -qF 'the adversarial pass'; then
+if printf '%s\n' "$OUTCFG" | grepq -q '^Workflow mode: standard (' \
+  && printf '%s\n' "$OUTCFG_I" | grepq -q '^Workflow mode: standard (' \
+  && printf '%s\n' "$OUTCFG" | grepq -qF '`lens: security` (depth: checklist' \
+  && ! printf '%s\n' "$OUTCFG" | grepq -qF 'the adversarial pass'; then
   echo "  ✓ plan-lint.sh --brief with no profile reads workflow.mode from config (standard R4 set)"
 else
   echo "  ✗ --brief config mode: $(printf '%s\n' "$OUTCFG" | grep -A2 '^## Tier')"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTA" | grep -A1 '^## Reviewers' | grep -qF '`lens: security`'; then
+if printf '%s\n' "$OUTA" | grep -A1 '^## Reviewers' | grepq -qF '`lens: security`'; then
   echo "  ✓ plan-lint.sh --brief appends the security lens for an auth path"
 else
   echo "  ✗ --brief security lens match missed: $OUTA"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTA" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUTA" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ plan-lint.sh --brief sets Tier to R4 (high-risk) on a risk path"
 else
   echo "  ✗ --brief risk-path Tier wrong: $OUTA"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTA" | grep -A1 '^## Reviewers' | grep -qF 'cross-family.sh --kind review'; then
+if printf '%s\n' "$OUTA" | grep -A1 '^## Reviewers' | grepq -qF 'cross-family.sh --kind review'; then
   echo "  ✓ plan-lint.sh --brief names the external review command on an R4 task"
 else
   echo "  ✗ --brief R4 Reviewers missing the external instruction: $OUTA"; fail=$((fail+1))
@@ -1433,10 +1536,10 @@ fi
 # (security-engineer, both universal-reviewer lenses, and the adversarial
 # pass via --adversarial on the cross-family runner) in ONE message.
 R4LINE=$(printf '%s\n' "$OUTA" | grep -A1 '^## Reviewers')
-if printf '%s' "$R4LINE" | grep -qF '`lens: security`' \
-  && printf '%s' "$R4LINE" | grep -qF 'lens: spec' \
-  && printf '%s' "$R4LINE" | grep -qF 'lens: standards' \
-  && printf '%s' "$R4LINE" | grep -qF -- '--adversarial'; then
+if printf '%s' "$R4LINE" | grepq -qF '`lens: security`' \
+  && printf '%s' "$R4LINE" | grepq -qF 'lens: spec' \
+  && printf '%s' "$R4LINE" | grepq -qF 'lens: standards' \
+  && printf '%s' "$R4LINE" | grepq -qF -- '--adversarial'; then
   echo "  ✓ plan-lint.sh --brief R4 Reviewers names the security lens, both lenses and --adversarial"
 else
   echo "  ✗ --brief R4 Reviewers missing the full round-1 set: $R4LINE"; fail=$((fail+1))
@@ -1448,16 +1551,16 @@ printf '{"workflow":{"mode":"full"},"review":{"mode":"full"}}\n' > "$TMP/.rolepo
 OUTLITE=$(cd "$TMP" && HOME="$HOME_FULL" ROLEPOD_SESSION_MODE=lite ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/brief-auth.md")
 LITE_REV=$(printf '%s\n' "$OUTLITE" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
 C60='`rolepod-reviewer` `lens: spec` + `rolepod-reviewer` `lens: standards`'
-if printf '%s\n' "$OUTLITE" | grep -qxF 'Workflow mode: lite (global)' \
+if printf '%s\n' "$OUTLITE" | grepq -qxF 'Workflow mode: lite (global)' \
   && [ "$LITE_REV" = "$C60" ] \
-  && ! printf '%s\n' "$LITE_REV" | grep -qF 'lens: security' \
-  && ! printf '%s\n' "$LITE_REV" | grep -qi 'adversarial'; then
+  && ! printf '%s\n' "$LITE_REV" | grepq -qF 'lens: security' \
+  && ! printf '%s\n' "$LITE_REV" | grepq -qi 'adversarial'; then
   echo "  ✓ plan-lint.sh --brief R4 keeps carried Lite despite configured Full: Reviewers = exactly the two lenses"
 else
   echo "  ✗ --brief R4 Lite Reviewers contract wrong: $LITE_REV"; fail=$((fail+1))
 fi
 if [ "$(printf '%s\n' "$OUTLITE" | grep -c '^Workflow mode: lite (global)')" -eq 1 ] \
-  && ! printf '%s\n' "$OUTLITE" | grep -qF "Cadence:"; then
+  && ! printf '%s\n' "$OUTLITE" | grepq -qF "Cadence:"; then
   echo "  ✓ --brief emits active mode once and no Cadence line"
 else
   echo "  ✗ --brief mode compactness: mode-lines=$(printf '%s\n' "$OUTLITE" | grep -c '^Workflow mode: lite (global)'), cadence-present-or-mode-duplicated"; fail=$((fail+1))
@@ -1469,9 +1572,9 @@ rm -rf "$TMP/.rolepod"
 BSDIR="$TMP/bs\\dir"; mkdir -p "$BSDIR"
 sed 's/^## Failure policy$/## Failure policy (default)/' "$TMP/brief-auth.md" > "$BSDIR/plan.md"
 OUTBS=$(cd "$TMP" && ROLEPOD_SESSION_MODE=lite ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$BSDIR/plan.md" 2>&1)
-if printf '%s\n' "$OUTBS" | grep -qxF '## Failure policy' \
-  && printf '%s\n' "$OUTBS" | grep -qF 'Default: stop.' \
-  && printf '%s\n' "$OUTBS" | grep -qF "Plan: $BSDIR/plan.md"; then
+if printf '%s\n' "$OUTBS" | grepq -qxF '## Failure policy' \
+  && printf '%s\n' "$OUTBS" | grepq -qF 'Default: stop.' \
+  && printf '%s\n' "$OUTBS" | grepq -qF "Plan: $BSDIR/plan.md"; then
   echo "  ✓ plan-lint.sh --brief keeps a suffixed Failure policy heading and a backslash path"
 else
   echo "  ✗ --brief suffixed Failure policy / backslash path: $(printf '%s\n' "$OUTBS" | sed -n '1,3p;/Failure policy/,$p' | head -8)"; fail=$((fail+1))
@@ -1507,13 +1610,13 @@ OUTRP0=$(bash "$LINT" --brief 1 "$RPR/plans/p.md")
 printf -- '-agent-frontmatter/\n+src/ledger/\n' > "$RPR/.rolepod/risk-paths"
 OUTRP1=$(bash "$LINT" --brief 1 "$RPR/plans/p.md")
 OUTRP2=$(bash "$LINT" --brief 2 "$RPR/plans/p.md")
-if printf '%s\n' "$OUTRP0" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)' \
-   && printf '%s\n' "$OUTRP1" | grep -A1 '^## Tier' | grep -qF 'R3 (multi-file)'; then
+if printf '%s\n' "$OUTRP0" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)' \
+   && printf '%s\n' "$OUTRP1" | grep -A1 '^## Tier' | grepq -qF 'R3 (multi-file)'; then
   echo "  ✓ plan-lint.sh --brief honours a '-' line in .rolepod/risk-paths (R4 by file name → R3)"
 else
   echo "  ✗ --brief ignores the risk-paths exclusion: $(printf '%s\n' "$OUTRP1" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUTRP2" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUTRP2" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ plan-lint.sh --brief honours a '+' line in .rolepod/risk-paths (project risk path → R4)"
 else
   echo "  ✗ --brief ignores the risk-paths addition: $(printf '%s\n' "$OUTRP2" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
@@ -1521,8 +1624,8 @@ fi
 # A malformed ERE in the override fails open (built-ins only), like the gate — never a truncated brief.
 printf -- '+src/[a\n' > "$RPR/.rolepod/risk-paths"
 OUTRP3=$(bash "$LINT" --brief 1 "$RPR/plans/p.md" 2>/dev/null) && RC3=0 || RC3=$?
-if [ "$RC3" -eq 0 ] && printf '%s\n' "$OUTRP3" | grep -q '^## Bounds' \
-   && printf '%s\n' "$OUTRP3" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if [ "$RC3" -eq 0 ] && printf '%s\n' "$OUTRP3" | grepq -q '^## Bounds' \
+   && printf '%s\n' "$OUTRP3" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ plan-lint.sh --brief survives a malformed risk-paths pattern (built-ins only, whole brief printed)"
 else
   echo "  ✗ --brief broke on a malformed risk-paths pattern (rc=$RC3)"; fail=$((fail+1))
@@ -1556,7 +1659,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTPR=$(bash "$LINT" --brief 1 "$TMP/brief-prose-risk.md")
-if printf '%s\n' "$OUTPR" | grep -A1 '^## Tier' | grep -qF 'R3 (multi-file)'; then
+if printf '%s\n' "$OUTPR" | grep -A1 '^## Tier' | grepq -qF 'R3 (multi-file)'; then
   echo "  ✓ plan-lint.sh --brief never tiers R4 on a prose path's risk word alone (is_security exemption)"
 else
   echo "  ✗ --brief let a prose path's filename force R4: $(printf '%s\n' "$OUTPR" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
@@ -1581,7 +1684,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTPR2=$(bash "$LINT" --brief 1 "$RPR2/plans/p.md")
-if printf '%s\n' "$OUTPR2" | grep -A1 '^## Tier' | grep -qF 'R3 (multi-file)'; then
+if printf '%s\n' "$OUTPR2" | grep -A1 '^## Tier' | grepq -qF 'R3 (multi-file)'; then
   echo "  ✓ plan-lint.sh --brief never tiers R4 via a risk-paths add pattern matching a prose path"
 else
   echo "  ✗ --brief let a risk-paths add pattern hit a prose path: $(printf '%s\n' "$OUTPR2" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
@@ -1606,7 +1709,7 @@ Sequential — single owner.
 Default: stop.
 EOF
   OUTF7=$(bash "$LINT" --brief 1 "$TMP/brief-f7.md")
-  if printf '%s\n' "$OUTF7" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+  if printf '%s\n' "$OUTF7" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
     echo "  ✓ plan-lint.sh --brief tiers $f R4 (high-risk) (F7 term coverage)"
   else
     echo "  ✗ $f did not brief R4: $(printf '%s\n' "$OUTF7" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
@@ -1630,7 +1733,7 @@ Sequential — single owner.
 Default: stop.
 EOF
   OUTF11=$(bash "$LINT" --brief 1 "$TMP/brief-f11.md")
-  if printf '%s\n' "$OUTF11" | grep -A1 '^## Tier' | grep -qF 'R1 (docs-only)'; then
+  if printf '%s\n' "$OUTF11" | grep -A1 '^## Tier' | grepq -qF 'R1 (docs-only)'; then
     echo "  ✓ plan-lint.sh --brief tiers $f R1 (docs-only) (F11 prose parity)"
   else
     echo "  ✗ $f did not brief R1 (docs-only): $(printf '%s\n' "$OUTF11" | grep -A1 '^## Tier' | tail -1)"; fail=$((fail+1))
@@ -1655,7 +1758,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTCASEPROSE=$(bash "$LINT" --brief 1 "$TMP/brief-caseprose.md")
-if printf '%s\n' "$OUTCASEPROSE" | grep -A1 '^## Tier' | grep -qF 'R1 (docs-only)'; then
+if printf '%s\n' "$OUTCASEPROSE" | grep -A1 '^## Tier' | grepq -qF 'R1 (docs-only)'; then
   echo "  ✗ auth/README.MD briefed R1 (docs-only) — is_prose is case-insensitive again"; fail=$((fail+1))
 else
   echo "  ✓ auth/README.MD is NOT prose (case-sensitive, matches the gate): $(printf '%s\n' "$OUTCASEPROSE" | grep -A1 '^## Tier' | tail -1)"
@@ -1664,22 +1767,9 @@ fi
 # (3b) two non-test source files, no risk path → R3 (multi-file), no reviewer
 # in the loop (the track-end review covers it — spec lean-loop-
 # 2026-09-23 Task 2).
-cat > "$TMP/brief-tier-r3.md" <<'EOF'
-### Task 1: two files
-- **Delivers:** x
-- **Blocked by:** none
-- [ ] **Files:** `src/a.py`, `src/b.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
 OUTR3=$(cd "$TMP" && bash "$LINT" --brief 1 "$TMP/brief-tier-r3.md")
-if printf '%s\n' "$OUTR3" | grep -A1 '^## Tier' | grep -qF 'R3 (multi-file)' \
-  && printf '%s\n' "$OUTR3" | grep -A1 '^## Reviewers' | tail -1 | grep -qF '`rolepod-reviewer` `lens: spec` + `rolepod-reviewer` `lens: standards`'; then
+if printf '%s\n' "$OUTR3" | grep -A1 '^## Tier' | grepq -qF 'R3 (multi-file)' \
+  && printf '%s\n' "$OUTR3" | grep -A1 '^## Reviewers' | tail -1 | grepq -qF '`rolepod-reviewer` `lens: spec` + `rolepod-reviewer` `lens: standards`'; then
   echo "  ✓ plan-lint.sh --brief sets Tier to R3 (multi-file); a one-code-task track gets its own review-set cell (both lenses)"
 else
   echo "  ✗ --brief two-file Tier/Reviewers wrong: $OUTR3"; fail=$((fail+1))
@@ -1705,39 +1795,20 @@ Sequential — single owner.
 ## Failure policy
 Default: stop.
 EOF
-if bash "$LINT" --brief 1 "$TMP/brief-tier-r3-lead.md" | grep -A1 '^## Reviewers' | tail -1 | grep -qF 'lens: standards`'; then
+if bash "$LINT" --brief 1 "$TMP/brief-tier-r3-lead.md" | grep -A1 '^## Reviewers' | tail -1 | grepq -qF 'lens: standards`'; then
   echo "  ✓ plan-lint.sh --brief: a Lead-owned sibling does not count as a code task (lenses line stays)"
 else
   echo "  ✗ --brief Lead-owned sibling counted as a code task"; fail=$((fail+1))
 fi
-# (b) two code tasks in the one Sequential track → none (track-end review).
-cat > "$TMP/brief-tier-r3-two.md" <<'EOF'
-### Task 1: two files
-- **Delivers:** x
-- **Blocked by:** none
-- [ ] **Files:** `src/a.py`, `src/b.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-### Task 2: two more files
-- **Delivers:** y
-- **Blocked by:** 1
-- [ ] **Files:** `src/c.py`, `src/d.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
+# (b) two code tasks in the one Sequential track → none (track-end review);
+# $TMP/brief-tier-r3-two.md is built in the prelude.
 OUTR3B=$(bash "$LINT" --brief 1 "$TMP/brief-tier-r3-two.md")
-if printf '%s\n' "$OUTR3B" | grep -A1 '^## Reviewers' | tail -1 | grep -qF '`none` — the track-end review covers this task'; then
+if printf '%s\n' "$OUTR3B" | grep -A1 '^## Reviewers' | tail -1 | grepq -qF '`none` — the track-end review covers this task'; then
   echo "  ✓ plan-lint.sh --brief: two code tasks in one track → Reviewers none (the track-end review covers them)"
 else
   echo "  ✗ --brief two-code-task track Reviewers wrong: $(printf '%s\n' "$OUTR3B" | grep -A1 '^## Reviewers' | tail -1)"; fail=$((fail+1))
 fi
-if ! printf '%s\n' "$OUTR3" | grep -q '^## Check$'; then
+if ! printf '%s\n' "$OUTR3" | grepq -q '^## Check$'; then
   echo "  ✓ plan-lint.sh --brief prints no ## Check heading on an R3 task"
 else
   echo "  ✗ --brief still prints ## Check on an R3 task"; fail=$((fail+1))
@@ -1758,7 +1829,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTR2=$(bash "$LINT" --brief 1 "$TMP/brief-tier-r2.md")
-if printf '%s\n' "$OUTR2" | grep -A1 '^## Tier' | grep -qF 'R2 (one file + test)'; then
+if printf '%s\n' "$OUTR2" | grep -A1 '^## Tier' | grepq -qF 'R2 (one file + test)'; then
   echo "  ✓ plan-lint.sh --brief sets Tier to R2 (one file + test) on a file + its own test"
 else
   echo "  ✗ --brief file+test Tier wrong: $OUTR2"; fail=$((fail+1))
@@ -1767,9 +1838,6 @@ fi
 # (3d) external-pool-review-only: pool on + an R2/R3/R4 task -> the C2 line under
 # the lens line (lite / standard / full R4, only-code R3 / R2); pool off
 # never prints it; the brief has no ## Write section.
-HOME_XP="$TMP/home-xpool"; mkdir -p "$HOME_XP/.rolepod"
-printf '{"pool":{"reviewer":{"review":"codex"}}}\n' > "$HOME_XP/.rolepod/config.json"
-HOME_NOXP="$TMP/home-noxpool"; mkdir -p "$HOME_NOXP/.rolepod"
 C2_TXT='Pool on → each lens runs external instead: `bash <cross-family skill folder>/scripts/cross-family.sh --kind review --lens spec --brief <this brief> --attach <diff> --detach`, the same with `--lens standards`, then `--collect <job> --timeout 540` for each in the foreground (exit 6 = still running: run it again); a lens whose run fails, comes back weak or is refused → `rolepod-reviewer` with that lens, same round.'
 xp_brief() { # <home> <mode> <plan>
   ( cd "$TMP" && HOME="$1" ROLEPOD_SESSION_MODE="$2" ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$3" )
@@ -1777,19 +1845,19 @@ xp_brief() { # <home> <mode> <plan>
 xp_ok=1
 for m in lite standard full; do
   o=$(xp_brief "$HOME_XP" "$m" "$TMP/brief-auth.md")
-  printf '%s\n' "$o" | grep -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on $m R4: C2 missing"; }
+  printf '%s\n' "$o" | grepq -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on $m R4: C2 missing"; }
   o=$(xp_brief "$HOME_NOXP" "$m" "$TMP/brief-auth.md")
-  printf '%s\n' "$o" | grep -qF -- '--lens' && { xp_ok=0; echo "  . pool off $m R4: --lens printed"; }
+  printf '%s\n' "$o" | grepq -qF -- '--lens' && { xp_ok=0; echo "  . pool off $m R4: --lens printed"; }
 done
 o=$(xp_brief "$HOME_XP" lite "$TMP/brief-tier-r3.md")
-printf '%s\n' "$o" | grep -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on only-code R3: C2 missing"; }
+printf '%s\n' "$o" | grepq -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on only-code R3: C2 missing"; }
 o=$(xp_brief "$HOME_NOXP" lite "$TMP/brief-tier-r3.md")
-printf '%s\n' "$o" | grep -qF -- '--lens' && { xp_ok=0; echo "  . pool off only-code R3: --lens printed"; }
+printf '%s\n' "$o" | grepq -qF -- '--lens' && { xp_ok=0; echo "  . pool off only-code R3: --lens printed"; }
 o=$(xp_brief "$HOME_XP" lite "$TMP/brief-tier-r2.md")
-printf '%s\n' "$o" | grep -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on only-code R2: C2 missing"; }
+printf '%s\n' "$o" | grepq -qxF "$C2_TXT" || { xp_ok=0; echo "  . pool on only-code R2: C2 missing"; }
 o=$(xp_brief "$HOME_NOXP" lite "$TMP/brief-tier-r2.md")
-printf '%s\n' "$o" | grep -qF -- '--lens' && { xp_ok=0; echo "  . pool off only-code R2: --lens printed"; }
-printf '%s\n' "$o" | grep -q '^## Write' && { xp_ok=0; echo "  . ## Write still printed"; }
+printf '%s\n' "$o" | grepq -qF -- '--lens' && { xp_ok=0; echo "  . pool off only-code R2: --lens printed"; }
+printf '%s\n' "$o" | grepq -q '^## Write' && { xp_ok=0; echo "  . ## Write still printed"; }
 if [ "$xp_ok" = 1 ]; then
   echo "  ✓ plan-lint.sh --brief prints the external lens line only with pool on and R2-R4 (lite/standard/full R4, only-code R3 / R2); pool off prints none; no ## Write"
 else
@@ -1807,7 +1875,7 @@ for m in lite standard full; do
     [ "$(printf '%s\n' "$off" | grep -c .)" -eq 1 ] || { rsx_ok=0; echo "  . pool off $m $t: extra line"; }
   done
   [ "$(rsx "$HOME_XP" --tier R1 --mode $m)" = "$(rsx "$HOME_NOXP" --tier R1 --mode $m)" ] || { rsx_ok=0; echo "  . pool on $m R1 differs"; }
-  rsx "$HOME_XP" --tier R1 --mode $m | grep -qF 'Pool on' && { rsx_ok=0; echo "  . pool on $m R1: line printed"; }
+  rsx "$HOME_XP" --tier R1 --mode $m | grepq -qF 'Pool on' && { rsx_ok=0; echo "  . pool on $m R1: line printed"; }
 done
 # Fail closed: a copy of the script with no reader, or a reader that exits non-zero, prints garbage
 # or prints nothing → byte-identical to the pool-off output.
@@ -1858,8 +1926,8 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTG=$(bash "$LINT" --brief 1 "$TMP/brief-glob.md")
-if printf '%s\n' "$OUTG" | grep -qF -- '- src/**/*.ts' \
-  && printf '%s\n' "$OUTG" | grep -A1 '^## Command' | grep -qF 'pytest -k "test_brief*"'; then
+if printf '%s\n' "$OUTG" | grepq -qF -- '- src/**/*.ts' \
+  && printf '%s\n' "$OUTG" | grep -A1 '^## Command' | grepq -qF 'pytest -k "test_brief*"'; then
   echo "  ✓ plan-lint.sh --brief reproduces asterisk-bearing Files/Command byte-exact"
 else
   echo "  ✗ --brief corrupted an asterisk-bearing value: $OUTG"; fail=$((fail+1))
@@ -1879,7 +1947,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUTGR=$(bash "$LINT" --brief 1 "$TMP/brief-grepcmd.md")
-if printf '%s\n' "$OUTGR" | grep -A1 '^## Command' | grep -qF "grep -E 'foo.*bar' a.txt"; then
+if printf '%s\n' "$OUTGR" | grep -A1 '^## Command' | grepq -qF "grep -E 'foo.*bar' a.txt"; then
   echo "  ✓ plan-lint.sh --brief reproduces a regex Command byte-exact"
 else
   echo "  ✗ --brief corrupted a regex Command: $OUTGR"; fail=$((fail+1))
@@ -1916,44 +1984,44 @@ ALLOWEDT1=$(printf '%s\n' "$OUTT1" | awk '/^## Files allowed/{f=1;next} /^## /{f
 A4_REV=$(printf '%s\n' "$OUTA" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
 A4_BND=$(printf '%s\n' "$OUTA" | awk '/^## Bounds/{on=1; next} /^## /{on=0} on')
 if [ "$(printf '%s\n' "$A4_REV" | grep -c .)" -eq 1 ] \
-  && ! printf '%s\n' "$A4_REV" | grep -q 'Round 2+' \
-  && ! printf '%s\n' "$A4_BND" | grep -qE 'Foreground|run_in_background|WAITING|ound 2' \
-  && printf '%s\n' "$A4_BND" | grep -qE 'review/[A-Za-z0-9-]+-task1-<lens>\.md, <lens> one of spec'; then
+  && ! printf '%s\n' "$A4_REV" | grepq -q 'Round 2+' \
+  && ! printf '%s\n' "$A4_BND" | grepq -qE 'Foreground|run_in_background|WAITING|ound 2' \
+  && printf '%s\n' "$A4_BND" | grepq -qE 'review/[A-Za-z0-9-]+-task1-<lens>\.md, <lens> one of spec'; then
   echo "  ✓ plan-lint.sh --brief R4 Reviewers is one line; Bounds hold no round or dispatch-mechanism text and name the report files"
 else
   echo "  ✗ --brief R4 Reviewers/Bounds wrong — Reviewers: $A4_REV | Bounds: $A4_BND"; fail=$((fail+1))
 fi
 OUTR3F=$(cd "$TMP" && HOME="$HOME_FULL" ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/brief-tier-r3.md")
 if [ "$(printf '%s\n' "$OUTR3" | /usr/bin/grep -v '^Workflow mode:')" = "$(printf '%s\n' "$OUTR3F" | /usr/bin/grep -v '^Workflow mode:')" ] \
-  && ! printf '%s\n' "$OUTR3" | grep -q '^Review mode:' \
-  && ! printf '%s\n' "$OUTR3F" | grep -q '^Review mode:'; then
+  && ! printf '%s\n' "$OUTR3" | grepq -q '^Review mode:' \
+  && ! printf '%s\n' "$OUTR3F" | grepq -q '^Review mode:'; then
   echo "  ✓ plan-lint.sh --brief R2/R3 reviewer assignment is stable across workflow intensities"
 else
   echo "  ✗ --brief R2/R3 differs between modes"; fail=$((fail+1))
 fi
 R3_REV=$(printf '%s\n' "$OUTR3" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
 R3_BND=$(printf '%s\n' "$OUTR3" | awk '/^## Bounds/{on=1; next} /^## /{on=0} on')
-if [ "$(printf '%s\n' "$R3_REV" | grep -c .)" -eq 1 ] && printf '%s\n' "$R3_REV" | sed -n '1p' | grep -qF 'lens: perf' && printf '%s\n' "$R3_REV" | grep -qF 'lens: ui' && printf '%s\n' "$R3_REV" | grep -qF 'lens: arch' && ! printf '%s\n' "$R3_REV" | grep -q 'Round 2+'; then
+if [ "$(printf '%s\n' "$R3_REV" | grep -c .)" -eq 1 ] && printf '%s\n' "$R3_REV" | sed -n '1p' | grepq -qF 'lens: perf' && printf '%s\n' "$R3_REV" | grepq -qF 'lens: ui' && printf '%s\n' "$R3_REV" | grepq -qF 'lens: arch' && ! printf '%s\n' "$R3_REV" | grepq -q 'Round 2+'; then
   echo "  ✓ plan-lint.sh --brief prints one Reviewers line for an only-code R2/R3 task (standard: lenses + matched specialists)"
 else
   echo "  ✗ --brief R2/R3 Reviewers wrong: $R3_REV"; fail=$((fail+1))
 fi
 # ONE test field (2026-09-23, lean-loop T2): the generated Bounds send the
 # owner to the Command once, last before returning.
-if printf '%s\n' "$R3_BND" | grep -qF 'Return with passing scoped Command evidence; run the repo commit check once' \
-  && ! printf '%s\n' "$R3_BND" | grep -q 'Run the Check'; then
+if printf '%s\n' "$R3_BND" | grepq -qF 'Return with passing scoped Command evidence; run the repo commit check once' \
+  && ! printf '%s\n' "$R3_BND" | grepq -q 'Run the Check'; then
   echo "  ✓ --brief Bounds send the owner to the Command, never the Check"
 else
   echo "  ✗ --brief Bounds still point the owner at the Check — Bounds: $R3_BND"; fail=$((fail+1))
 fi
-if printf '%s\n' "$R3_BND" | grep -qF 'Return with passing scoped Command evidence' \
-  && ! printf '%s\n' "$R3_BND" | grep -qF 'never the whole suite' \
-  && ! printf '%s\n' "$R3_BND" | grep -qF 'only the checks covering the file'; then
+if printf '%s\n' "$R3_BND" | grepq -qF 'Return with passing scoped Command evidence' \
+  && ! printf '%s\n' "$R3_BND" | grepq -qF 'never the whole suite' \
+  && ! printf '%s\n' "$R3_BND" | grepq -qF 'only the checks covering the file'; then
   echo "  ✓ --brief Bounds send the owner to the narrowest check, never the whole suite"
 else
   echo "  ✗ --brief Bounds lack the narrowest-check wording — Bounds: $R3_BND"; fail=$((fail+1))
 fi
-if printf '%s\n' "$R3_BND" | grep -qF 'Never `git stash`.'; then
+if printf '%s\n' "$R3_BND" | grepq -qF 'Never `git stash`.'; then
   echo "  ✓ --brief Bounds forbid git stash"
 else
   echo "  ✗ --brief Bounds lack the git stash ban — Bounds: $R3_BND"; fail=$((fail+1))
@@ -2014,19 +2082,20 @@ else
 fi
 
 # Budget line: the generated brief carries the tool budget (mechanism, not prose).
-printf '%s\n' "$OUT" | grep -q '^- Budget: build <= 40 tool calls' \
+OUT=$(bash "$LINT" --brief 2 "$TMP/brief-plan.md" "$TMP/brief-contract.md")
+printf '%s\n' "$OUT" | grepq -q '^- Budget: build <= 40 tool calls' \
   && echo "  ✓ --brief Bounds carry the tool budget" \
   || { echo "  ✗ --brief Bounds missing the Budget line"; fail=$((fail+1)); }
 
 # Worktree fence: the Bounds name the task's worktree as the only place to edit
 # (2026-09-19: two task owners edited the main checkout's copy before their worktree).
-printf '%s\n' "$OUT" | grep -qE '^- Edit only Files allowed under \.worktrees/[a-z0-9-]+-t[0-9]+-[a-z0-9-]+, except update the canonical receipt at .+ in the base checkout; no other base-checkout path is allowed\.' \
+printf '%s\n' "$OUT" | grepq -qE '^- Edit only Files allowed under \.worktrees/[a-z0-9-]+-t[0-9]+-[a-z0-9-]+, except update the canonical receipt at .+ in the base checkout; no other base-checkout path is allowed\.' \
   && echo "  ✓ --brief Bounds fence every edit inside the task's worktree" \
   || { echo "  ✗ --brief Bounds do not name the worktree as the only place to edit"; fail=$((fail+1)); }
 
 # Worktree line: the brief names the worktree after the task (mechanism).
-printf '%s\n' "$OUT" | grep -q '^## Worktree' \
-  && printf '%s\n' "$OUT" | grep -qE '^`git worktree add -b [a-z0-9-]+/t[0-9]+-[a-z0-9-]+ \.worktrees/[a-z0-9-]+-t[0-9]+-[a-z0-9-]+`' \
+printf '%s\n' "$OUT" | grepq -q '^## Worktree' \
+  && printf '%s\n' "$OUT" | grepq -qE '^`git worktree add -b [a-z0-9-]+/t[0-9]+-[a-z0-9-]+ \.worktrees/[a-z0-9-]+-t[0-9]+-[a-z0-9-]+`' \
   && echo "  ✓ --brief prints a task-named worktree command" \
   || { echo "  ✗ --brief Worktree line missing or malformed"; fail=$((fail+1)); }
 
@@ -2046,13 +2115,14 @@ cat > "$SPACE_REPO/plan.md" <<'EOF'
 - **Owner:** backend-developer
 EOF
 SPOUT=$(bash "$LINT" --brief 1 "$SPACE_REPO/plan.md" 2>&1)
-if printf '%s\n' "$SPOUT" | grep -qE '^`git worktree add -b [a-z0-9-]+/t1-[a-z0-9-]+ \.worktrees/[a-z0-9-]+-t1-[a-z0-9-]+`' \
-  && printf '%s\n' "$SPOUT" | grep -qE 'under \.worktrees/[a-z0-9-]+-t1-.*except update the canonical receipt at .+ in the base checkout'; then
+if printf '%s\n' "$SPOUT" | grepq -qE '^`git worktree add -b [a-z0-9-]+/t1-[a-z0-9-]+ \.worktrees/[a-z0-9-]+-t1-[a-z0-9-]+`' \
+  && printf '%s\n' "$SPOUT" | grepq -qE 'under \.worktrees/[a-z0-9-]+-t1-.*except update the canonical receipt at .+ in the base checkout'; then
   echo "  ✓ --brief names the worktree under .worktrees/, never from the repo dir name (a space in it is harmless)"
 else
   echo "  ✗ --brief left a space in the worktree name: $(printf '%s\n' "$SPOUT" | grep 'git worktree add')"; fail=$((fail+1))
 fi
 
+# @@SLICE@@
 # ── --brief: ## Proof (spec R3) — a task's Proof field, right after Command ──
 cat > "$TMP/brief-proof.md" <<'EOF'
 ### Task 1: with proof
@@ -2158,7 +2228,7 @@ Default: stop.
 EOF
 for n in 1 2 3 4; do
   OUTCK=$(bash "$LINT" --brief "$n" "$TMP/brief-check.md")
-  if printf '%s\n' "$OUTCK" | grep -q '^## Check$'; then
+  if printf '%s\n' "$OUTCK" | grepq -q '^## Check$'; then
     echo "  ✗ --brief Task $n still prints ## Check"; fail=$((fail+1))
   else
     echo "  ✓ --brief Task $n prints no ## Check heading (an old Check: field is ignored)"
@@ -2223,18 +2293,18 @@ Default: a failing **Command** → debug-issue.
 PLAN
 OUT=$(cd "$BF" && bash "$LINT" --brief 1 plan.md 2>/dev/null)
 CH=$(printf '%s\n' "$OUT" | awk '/^## Change/{f=1;next} /^## /{f=0} f')
-printf '%s' "$CH" | grep -q 'first sub-bullet' && printf '%s' "$CH" | grep -q 'second sub-bullet' && ! printf '%s' "$CH" | grep -q 'not in plan' \
+printf '%s' "$CH" | grepq -q 'first sub-bullet' && printf '%s' "$CH" | grepq -q 'second sub-bullet' && ! printf '%s' "$CH" | grepq -q 'not in plan' \
   && echo "  ✓ --brief Change carries the indented sub-bullets (was: not in plan)" \
   || { echo "  ✗ --brief Change from sub-bullets: $CH"; fail=$((fail+1)); }
 FB=$(printf '%s\n' "$OUT" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-! printf '%s\n' "$OUT" | grep -q '^## Files forbidden' \
+! printf '%s\n' "$OUT" | grepq -q '^## Files forbidden' \
   && echo "  ✓ --brief without a cohesion contract prints no Files forbidden heading" \
   || { echo "  ✗ --brief no-contract Files forbidden present: $FB"; fail=$((fail+1)); }
 printf '# Contract\n\n## File ownership\n- `Lead`: `src/a.sh`\n' > "$BF/contract.md"
 OUTC=$(cd "$BF" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null)
 FBC=$(printf '%s\n' "$OUTC" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-printf '%s\n' "$FBC" | grep -qxF -- '- Makefile' && printf '%s\n' "$FBC" | grep -qxF -- '- src/b.sh' \
-  && ! printf '%s\n' "$FBC" | grep -q 'FLAG=1\|v2\.147\.0\|KIND\|--all' \
+printf '%s\n' "$FBC" | grepq -qxF -- '- Makefile' && printf '%s\n' "$FBC" | grepq -qxF -- '- src/b.sh' \
+  && ! printf '%s\n' "$FBC" | grepq -q 'FLAG=1\|v2\.147\.0\|KIND\|--all' \
   && echo "  ✓ --brief with a contract: Files forbidden paths carry no backticked commentary (FLAG=1, a version string, KIND)" \
   || { echo "  ✗ --brief contract Files forbidden commentary: $FBC"; fail=$((fail+1)); }
 RV1=$(printf '%s\n' "$OUT" | grep -A1 '^## Reviewers' | tail -1)
@@ -2268,7 +2338,7 @@ cat > "$BM/plan.md" <<'PLAN'
 Default: stop.
 PLAN
 OUT_NOFLAG=$(cd "$BM" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_NOFLAG" | grep -q '^## Worktree$' && ! printf '%s\n' "$OUT_NOFLAG" | grep -q '^## Checkout$'; then
+if printf '%s\n' "$OUT_NOFLAG" | grepq -q '^## Worktree$' && ! printf '%s\n' "$OUT_NOFLAG" | grepq -q '^## Checkout$'; then
   echo "  ✓ --brief with no --main is unchanged: still prints ## Worktree"
 else
   echo "  ✗ --brief with no --main changed: $OUT_NOFLAG"; fail=$((fail+1))
@@ -2280,32 +2350,32 @@ if [ "$CHECKOUT" = "main checkout — no worktree; run every command in the main
 else
   echo "  ✗ --brief --main Checkout section wrong: $CHECKOUT"; fail=$((fail+1))
 fi
-if printf '%s\n' "$OUT_MAIN" | grep -q '^## Worktree$'; then
+if printf '%s\n' "$OUT_MAIN" | grepq -q '^## Worktree$'; then
   echo "  ✗ --brief --main still prints ## Worktree"; fail=$((fail+1))
 else
   echo "  ✓ --brief --main drops ## Worktree"
 fi
 BOUNDS_MAIN=$(printf '%s\n' "$OUT_MAIN" | awk '/^## Bounds/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$BOUNDS_MAIN" | grep -qi 'worktree'; then
+if printf '%s\n' "$BOUNDS_MAIN" | grepq -qi 'worktree'; then
   echo "  ✗ --brief --main leaves worktree-only wording in Bounds: $BOUNDS_MAIN"; fail=$((fail+1))
 else
   echo "  ✓ --brief --main has no worktree-only wording in Bounds"
 fi
 OUT_MAIN2=$(cd "$BM" && bash "$LINT" --brief --main 1 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_MAIN2" | grep -q '^## Checkout$'; then
+if printf '%s\n' "$OUT_MAIN2" | grepq -q '^## Checkout$'; then
   echo "  ✓ --main is recognized in any position after --brief"
 else
   echo "  ✗ --main before <N> not recognized: $OUT_MAIN2"; fail=$((fail+1))
 fi
 # NIT: the header usage / section list and the contract-not-found usage both name --main and ## Checkout.
 HEADER=$(sed -n '1,21p' "$LINT")
-if printf '%s\n' "$HEADER" | grep -qF -- '--main' && printf '%s\n' "$HEADER" | grep -q 'Checkout'; then
+if printf '%s\n' "$HEADER" | grepq -qF -- '--main' && printf '%s\n' "$HEADER" | grepq -q 'Checkout'; then
   echo "  ✓ the header usage + section list name --main and ## Checkout"
 else
   echo "  ✗ header usage/section list missing --main or Checkout"; fail=$((fail+1))
 fi
 CNF_ERR=$(cd "$BM" && bash "$LINT" --brief 1 plan.md nope-contract.md 2>&1 >/dev/null) || true
-if printf '%s\n' "$CNF_ERR" | grep -qF -- '--main'; then
+if printf '%s\n' "$CNF_ERR" | grepq -qF -- '--main'; then
   echo "  ✓ the contract-not-found usage names --main"
 else
   echo "  ✗ contract-not-found usage missing --main: $CNF_ERR"; fail=$((fail+1))
@@ -2333,12 +2403,12 @@ Default: stop.
 PLAN
 OUT_N=$(cd "$BN" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 ALLOWED_N=$(printf '%s\n' "$OUT_N" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_N" | grep -qF -- '- hooks/block-subagent-commit.sh' \
-  && printf '%s\n' "$ALLOWED_N" | grep -qF -- '- hooks/lib/session_state.py' \
-  && printf '%s\n' "$ALLOWED_N" | grep -qF -- '- hooks/subagent-write-scope.sh' \
-  && printf '%s\n' "$ALLOWED_N" | grep -qF -- '- build/render.sh' \
-  && ! printf '%s\n' "$ALLOWED_N" | grep -qF -- '- bash_write_paths' \
-  && ! printf '%s\n' "$ALLOWED_N" | grep -qF -- '- tool_name: Bash'; then
+if printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- hooks/block-subagent-commit.sh' \
+  && printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- hooks/lib/session_state.py' \
+  && printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- hooks/subagent-write-scope.sh' \
+  && printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- build/render.sh' \
+  && ! printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- bash_write_paths' \
+  && ! printf '%s\n' "$ALLOWED_N" | grepq -qF -- '- tool_name: Bash'; then
   echo "  ✓ --brief Files allowed drops backticked notes inside a ( … ) parenthetical"
 else
   echo "  ✗ --brief Files allowed picked up a parenthetical note: $ALLOWED_N"; fail=$((fail+1))
@@ -2366,9 +2436,9 @@ Default: stop.
 PLAN
 OUT_P=$(cd "$BP" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 ALLOWED_P=$(printf '%s\n' "$OUT_P" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_P" | grep -qF -- '- app/(auth)/login/page.tsx' \
-  && printf '%s\n' "$ALLOWED_P" | grep -qF -- '- lib/a.ts' \
-  && ! printf '%s\n' "$ALLOWED_P" | grep -qF -- '- app//login/page.tsx'; then
+if printf '%s\n' "$ALLOWED_P" | grepq -qF -- '- app/(auth)/login/page.tsx' \
+  && printf '%s\n' "$ALLOWED_P" | grepq -qF -- '- lib/a.ts' \
+  && ! printf '%s\n' "$ALLOWED_P" | grepq -qF -- '- app//login/page.tsx'; then
   echo "  ✓ --brief Files allowed keeps a route-group path intact (parens inside a backtick span are not a note)"
 else
   echo "  ✗ --brief Files allowed mangled a route-group path: $ALLOWED_P"; fail=$((fail+1))
@@ -2396,11 +2466,11 @@ Default: stop.
 PLAN
 OUT_R=$(cd "$BR" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 ALLOWED_R=$(printf '%s\n' "$OUT_R" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_R" | grep -qF -- 'app/(auth)/login/page.tsx' \
-  && printf '%s\n' "$ALLOWED_R" | grep -qF -- 'app/(tabs)/index.tsx' \
-  && printf '%s\n' "$ALLOWED_R" | grep -qF -- '- src/a.py' \
-  && ! printf '%s\n' "$ALLOWED_R" | grep -qF -- 'app//login/page.tsx' \
-  && ! printf '%s\n' "$ALLOWED_R" | grep -qF -- 'app//index.tsx'; then
+if printf '%s\n' "$ALLOWED_R" | grepq -qF -- 'app/(auth)/login/page.tsx' \
+  && printf '%s\n' "$ALLOWED_R" | grepq -qF -- 'app/(tabs)/index.tsx' \
+  && printf '%s\n' "$ALLOWED_R" | grepq -qF -- '- src/a.py' \
+  && ! printf '%s\n' "$ALLOWED_R" | grepq -qF -- 'app//login/page.tsx' \
+  && ! printf '%s\n' "$ALLOWED_R" | grepq -qF -- 'app//index.tsx'; then
   echo "  ✓ --brief Files allowed keeps a BARE (non-backticked) route-group path intact"
 else
   echo "  ✗ --brief Files allowed mangled a bare route-group path: $ALLOWED_R"; fail=$((fail+1))
@@ -2428,7 +2498,7 @@ Default: stop.
 PLAN
 OUT_S=$(cd "$BS" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 ALLOWED_S=$(printf '%s\n' "$OUT_S" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_S" | grep -qF -- '- a.ts' && ! printf '%s\n' "$ALLOWED_S" | grep -qF -- 'docs/notes.md'; then
+if printf '%s\n' "$ALLOWED_S" | grepq -qF -- '- a.ts' && ! printf '%s\n' "$ALLOWED_S" | grepq -qF -- 'docs/notes.md'; then
   echo "  ✓ --brief a ( right after a comma with no space still opens a note"
 else
   echo "  ✗ --brief comma-adjacent note wrong: $ALLOWED_S"; fail=$((fail+1))
@@ -2456,10 +2526,10 @@ Default: stop.
 PLAN
 OUT_Q=$(cd "$BQ" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 ALLOWED_Q=$(printf '%s\n' "$OUT_Q" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_Q" | grep -qF -- '- lib/a.ts' \
-  && printf '%s\n' "$ALLOWED_Q" | grep -qF -- '- tests/static/x.sh' \
-  && printf '%s\n' "$ALLOWED_Q" | grep -qF -- '- src/a.py' \
-  && ! printf '%s\n' "$ALLOWED_Q" | grep -qF -- '- docs/notes.md'; then
+if printf '%s\n' "$ALLOWED_Q" | grepq -qF -- '- lib/a.ts' \
+  && printf '%s\n' "$ALLOWED_Q" | grepq -qF -- '- tests/static/x.sh' \
+  && printf '%s\n' "$ALLOWED_Q" | grepq -qF -- '- src/a.py' \
+  && ! printf '%s\n' "$ALLOWED_Q" | grepq -qF -- '- docs/notes.md'; then
   echo "  ✓ --brief a slash-bearing backticked note is kept, a bare token in a note never counts"
 else
   echo "  ✗ --brief note slash rule wrong: $ALLOWED_Q"; fail=$((fail+1))
@@ -2509,16 +2579,16 @@ cat > "$BC/contract.md" <<'CONTRACT'
 CONTRACT
 OUT_C=$(cd "$BC" && bash "$LINT" --brief 2 plan.md contract.md 2>/dev/null) || true
 ALLOWED_C=$(printf '%s\n' "$OUT_C" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_C" | grep -qF -- '- hooks/b.sh' \
-  && ! printf '%s\n' "$ALLOWED_C" | grep -qF -- '- hooks/a.sh' \
-  && ! printf '%s\n' "$ALLOWED_C" | grep -qF -- '- hooks/c.sh' \
-  && ! printf '%s\n' "$ALLOWED_C" | grep -qF -- '- hooks/d.sh'; then
+if printf '%s\n' "$ALLOWED_C" | grepq -qF -- '- hooks/b.sh' \
+  && ! printf '%s\n' "$ALLOWED_C" | grepq -qF -- '- hooks/a.sh' \
+  && ! printf '%s\n' "$ALLOWED_C" | grepq -qF -- '- hooks/c.sh' \
+  && ! printf '%s\n' "$ALLOWED_C" | grepq -qF -- '- hooks/d.sh'; then
   echo "  ✓ --brief a multi-task contract label ('Tasks 1-4') adds none of its files to Files allowed"
 else
   echo "  ✗ --brief multi-task label leaked files into Files allowed: $ALLOWED_C"; fail=$((fail+1))
 fi
 FORBIDDEN_C=$(printf '%s\n' "$OUT_C" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$FORBIDDEN_C" | grep -qF -- '- hooks/a.sh'; then
+if printf '%s\n' "$FORBIDDEN_C" | grepq -qF -- '- hooks/a.sh'; then
   echo "  ✓ --brief the other owner's path from a multi-task label still lands in Files forbidden"
 else
   echo "  ✗ --brief multi-task label path missing from Files forbidden: $FORBIDDEN_C"; fail=$((fail+1))
@@ -2532,7 +2602,7 @@ cat > "$BC/contract-single.md" <<'CONTRACT'
 CONTRACT
 OUT_CS=$(cd "$BC" && bash "$LINT" --brief 2 plan.md contract-single.md 2>/dev/null) || true
 ALLOWED_CS=$(printf '%s\n' "$OUT_CS" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_CS" | grep -qF -- '- hooks/a.sh' && printf '%s\n' "$ALLOWED_CS" | grep -qF -- '- hooks/b.sh'; then
+if printf '%s\n' "$ALLOWED_CS" | grepq -qF -- '- hooks/a.sh' && printf '%s\n' "$ALLOWED_CS" | grepq -qF -- '- hooks/b.sh'; then
   echo "  ✓ --brief a single-task label (T2) still contributes its files"
 else
   echo "  ✗ --brief single-task label regressed: $ALLOWED_CS"; fail=$((fail+1))
@@ -2545,13 +2615,14 @@ cat > "$BC/contract-role.md" <<'CONTRACT'
 CONTRACT
 OUT_CR=$(cd "$BC" && bash "$LINT" --brief 2 plan.md contract-role.md 2>/dev/null) || true
 ALLOWED_CR=$(printf '%s\n' "$OUT_CR" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_CR" | grep -qF -- '- hooks/a.sh' && printf '%s\n' "$ALLOWED_CR" | grep -qF -- '- hooks/b.sh'; then
+if printf '%s\n' "$ALLOWED_CR" | grepq -qF -- '- hooks/a.sh' && printf '%s\n' "$ALLOWED_CR" | grepq -qF -- '- hooks/b.sh'; then
   echo "  ✓ --brief a role-only label (no task tag) still contributes its files"
 else
   echo "  ✗ --brief role-only label regressed: $ALLOWED_CR"; fail=$((fail+1))
 fi
 rm -rf "$BC"
 
+# @@SLICE@@
 # ── --brief contract labels : a multi-task label IS a tag for each task it names — tagfound=1, contributes nothing, and the role fallback never runs for those tasks ──
 BE=$(mktemp -d)
 cat > "$BE/plan.md" <<'PLAN'
@@ -2600,10 +2671,10 @@ OUT_E1=$(cd "$BE" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) || 
 ALLOWED_E1=$(printf '%s\n' "$OUT_E1" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
 OUT_E2=$(cd "$BE" && bash "$LINT" --brief 2 plan.md contract.md 2>/dev/null) || true
 ALLOWED_E2=$(printf '%s\n' "$OUT_E2" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if ! printf '%s\n' "$ALLOWED_E1" | grep -qF -- 'secret-c-only' \
-  && ! printf '%s\n' "$ALLOWED_E1" | grep -qF -- '- lib/c.ts' \
-  && ! printf '%s\n' "$ALLOWED_E2" | grep -qF -- 'secret-c-only' \
-  && ! printf '%s\n' "$ALLOWED_E2" | grep -qF -- '- lib/c.ts'; then
+if ! printf '%s\n' "$ALLOWED_E1" | grepq -qF -- 'secret-c-only' \
+  && ! printf '%s\n' "$ALLOWED_E1" | grepq -qF -- '- lib/c.ts' \
+  && ! printf '%s\n' "$ALLOWED_E2" | grepq -qF -- 'secret-c-only' \
+  && ! printf '%s\n' "$ALLOWED_E2" | grepq -qF -- '- lib/c.ts'; then
   echo "  ✓ --brief a same-role multi-task label (Tasks 1, 2) tags its tasks and never leaks a different task label's files via role fallback"
 else
   echo "  ✗ --brief multi-task tagfound leak: T1=$ALLOWED_E1 / T2=$ALLOWED_E2"; fail=$((fail+1))
@@ -2651,7 +2722,7 @@ OUT_F1=$(cd "$BF2" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null) ||
 ALLOWED_F1=$(printf '%s\n' "$OUT_F1" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
 OUT_F4=$(cd "$BF2" && bash "$LINT" --brief 4 plan.md contract.md 2>/dev/null) || true
 ALLOWED_F4=$(printf '%s\n' "$OUT_F4" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if ! printf '%s\n' "$ALLOWED_F1" | grep -qF -- 'only/t2.py' && ! printf '%s\n' "$ALLOWED_F4" | grep -qF -- 'only/t2.py'; then
+if ! printf '%s\n' "$ALLOWED_F1" | grepq -qF -- 'only/t2.py' && ! printf '%s\n' "$ALLOWED_F4" | grepq -qF -- 'only/t2.py'; then
   echo "  ✓ --brief backend-developer (T2) never reaches the Task 1 or Task 4 role-fallback brief"
 else
   echo "  ✗ --brief single-task label leaked via role fallback: T1=$ALLOWED_F1 / T4=$ALLOWED_F4"; fail=$((fail+1))
@@ -2686,7 +2757,7 @@ for variant in 'devops-sre (T1-4)' 'devops-sre (Tasks 1–4)' 'devops-sre (Tasks
   OUT_G2=$(cd "$BG" && bash "$LINT" --brief 2 plan.md contract.md 2>/dev/null) || true
   A_G1=$(printf '%s\n' "$OUT_G1" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
   A_G2=$(printf '%s\n' "$OUT_G2" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-  if printf '%s\n' "$A_G1" | grep -qF -- 'range-leak.py' || printf '%s\n' "$A_G2" | grep -qF -- 'range-leak.py'; then
+  if printf '%s\n' "$A_G1" | grepq -qF -- 'range-leak.py' || printf '%s\n' "$A_G2" | grepq -qF -- 'range-leak.py'; then
     echo "  ✗ --brief is_multitask missed connector [$variant]: T1=$A_G1 / T2=$A_G2"; fail=$((fail+1))
   else
     echo "  ✓ --brief is_multitask catches connector [$variant]"
@@ -2726,7 +2797,7 @@ OUT_CNT2=$(cd "$BCNT" && bash "$LINT" --brief 2 plan.md contract.md 2>/dev/null)
 OUT_CNT3=$(cd "$BCNT" && bash "$LINT" --brief 3 plan.md contract.md 2>/dev/null) || true
 A_CNT2=$(printf '%s\n' "$OUT_CNT2" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
 A_CNT3=$(printf '%s\n' "$OUT_CNT3" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$A_CNT2" | grep -qF -- 'hooks/count-x.sh' && ! printf '%s\n' "$A_CNT3" | grep -qF -- 'hooks/count-x.sh'; then
+if printf '%s\n' "$A_CNT2" | grepq -qF -- 'hooks/count-x.sh' && ! printf '%s\n' "$A_CNT3" | grepq -qF -- 'hooks/count-x.sh'; then
   echo "  ✓ --brief a bare count after a connector ('T2 — 3 hooks') is not read as task 3"
 else
   echo "  ✗ --brief 'T2 — 3 hooks' misread the count as a task span: T2=$A_CNT2 / T3=$A_CNT3"; fail=$((fail+1))
@@ -2792,14 +2863,14 @@ LIST_OK=1
 for t in 1 3 5; do
   OUT_H=$(cd "$BH" && bash "$LINT" --brief "$t" plan.md contract-list.md 2>/dev/null) || true
   A_H=$(printf '%s\n' "$OUT_H" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-  printf '%s\n' "$A_H" | grep -qF -- 'shared/bare.py' && { LIST_OK=0; echo "  ✗ --brief (T1, T3, T5) left Task $t untagged, leaking the bare same-role label: $A_H"; fail=$((fail+1)); }
+  printf '%s\n' "$A_H" | grepq -qF -- 'shared/bare.py' && { LIST_OK=0; echo "  ✗ --brief (T1, T3, T5) left Task $t untagged, leaking the bare same-role label: $A_H"; fail=$((fail+1)); }
 done
 [ "$LIST_OK" -eq 1 ] && echo "  ✓ --brief a 3-way list (T1, T3, T5) tags every task it lists, including the third, so none fall through to the bare role label"
 MIXED_OK=1
 for t in 1 2 5; do
   OUT_H2=$(cd "$BH" && bash "$LINT" --brief "$t" plan.md contract-mixed.md 2>/dev/null) || true
   A_H2=$(printf '%s\n' "$OUT_H2" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-  printf '%s\n' "$A_H2" | grep -qF -- 'shared/bare2.py' && { MIXED_OK=0; echo "  ✗ --brief (T1-T2, T5) left Task $t untagged, leaking the bare same-role label: $A_H2"; fail=$((fail+1)); }
+  printf '%s\n' "$A_H2" | grepq -qF -- 'shared/bare2.py' && { MIXED_OK=0; echo "  ✗ --brief (T1-T2, T5) left Task $t untagged, leaking the bare same-role label: $A_H2"; fail=$((fail+1)); }
 done
 [ "$MIXED_OK" -eq 1 ] && echo "  ✓ --brief a range plus a further list entry (T1-T2, T5) tags every task, including the trailing T5"
 rm -rf "$BH"
@@ -2852,29 +2923,29 @@ Default: stop.
 EOF
 OUT_EF1=$(cd "$EF" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
 NEXT_HEAD_EFS=$(printf '%s\n' "$OUT_EF1" | awk '/^## Expected failing signal/{f=1;next} f && /^## /{print;exit}')
-if printf '%s\n' "$OUT_EF1" | grep -A2 '^## Expected failing signal' | grep -qF 'TypeError: x is not defined' \
-  && printf '%s\n' "$OUT_EF1" | grep -A2 '^## Expected failing signal' | grep -qF 'at line 12, before the guard is added' \
+if printf '%s\n' "$OUT_EF1" | grep -A2 '^## Expected failing signal' | grepq -qF 'TypeError: x is not defined' \
+  && printf '%s\n' "$OUT_EF1" | grep -A2 '^## Expected failing signal' | grepq -qF 'at line 12, before the guard is added' \
   && [ "$NEXT_HEAD_EFS" = "## Command" ]; then
   echo "  ✓ --brief prints Expected failing signal verbatim (with its continuation) right after Test / evidence"
 else
   echo "  ✗ --brief Expected failing signal wrong: $OUT_EF1"; fail=$((fail+1))
 fi
 NEXT_HEAD_OF=$(printf '%s\n' "$OUT_EF1" | awk '/^## On fail/{f=1;next} f && /^## /{print;exit}')
-if printf '%s\n' "$OUT_EF1" | grep -A2 '^## On fail' | grep -qF 'revert the migration' \
-  && printf '%s\n' "$OUT_EF1" | grep -A2 '^## On fail' | grep -qF 'and notify on-call' \
+if printf '%s\n' "$OUT_EF1" | grep -A2 '^## On fail' | grepq -qF 'revert the migration' \
+  && printf '%s\n' "$OUT_EF1" | grep -A2 '^## On fail' | grepq -qF 'and notify on-call' \
   && [ "$NEXT_HEAD_OF" = "## Reviewers" ]; then
   echo "  ✓ --brief prints On fail verbatim (with its continuation) right after Done when"
 else
   echo "  ✗ --brief On fail wrong: $OUT_EF1"; fail=$((fail+1))
 fi
 OUT_EF2=$(cd "$EF" && bash "$LINT" --brief 2 plan.md 2>/dev/null) || true
-if ! printf '%s\n' "$OUT_EF2" | grep -q '^## Expected failing signal' && ! printf '%s\n' "$OUT_EF2" | grep -q '^## On fail'; then
+if ! printf '%s\n' "$OUT_EF2" | grepq -q '^## Expected failing signal' && ! printf '%s\n' "$OUT_EF2" | grepq -q '^## On fail'; then
   echo "  ✓ --brief prints neither heading for a task that carries neither field"
 else
   echo "  ✗ --brief printed a heading for a field the task never had: $OUT_EF2"; fail=$((fail+1))
 fi
 OUT_EF3=$(cd "$EF" && bash "$LINT" --brief 3 plan.md 2>/dev/null) || true
-if ! printf '%s\n' "$OUT_EF3" | grep -q '^## Expected failing signal' && ! printf '%s\n' "$OUT_EF3" | grep -q '^## On fail'; then
+if ! printf '%s\n' "$OUT_EF3" | grepq -q '^## Expected failing signal' && ! printf '%s\n' "$OUT_EF3" | grepq -q '^## On fail'; then
   echo "  ✓ --brief prints neither heading when the value is an undeleted template placeholder"
 else
   echo "  ✗ --brief printed an undeleted placeholder as a real field: $OUT_EF3"; fail=$((fail+1))
@@ -2974,56 +3045,57 @@ Sequential — Task 6 gets a passing mention here, outside the section above.
 Default: stop.
 EOF
 OUT_HR1=$(cd "$HR" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR1" | grep -A1 '^## Tier' | grep -qF 'R2 (one file + test)'; then
+if printf '%s\n' "$OUT_HR1" | grep -A1 '^## Tier' | grepq -qF 'R2 (one file + test)'; then
   echo "  ✓ --brief Task 1 (not named in High-risk) keeps its own tier"
 else
   echo "  ✗ --brief Task 1 tier changed by an unrelated High-risk line: $OUT_HR1"; fail=$((fail+1))
 fi
 OUT_HR2=$(cd "$HR" && bash "$LINT" --brief 2 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR2" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)' \
+if printf '%s\n' "$OUT_HR2" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)' \
   && [ "$(printf '%s\n' "$OUT_HR2" | grep -A1 '^## Reviewers' | tail -1)" = '`none` — the track-end review covers this task' ]; then
   echo "  ✓ --brief a generic path named -> Task 2 in High-risk surfaces tiers it R4; Reviewers none (another code task shares the track)"
 else
   echo "  ✗ --brief High-risk-named generic path did not tier R4: $OUT_HR2"; fail=$((fail+1))
 fi
 OUT_HR3=$(cd "$HR" && bash "$LINT" --brief 3 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR3" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUT_HR3" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ --brief a comma list (-> Task 2, Task 3) tags the LATER task too, not just the first"
 else
   echo "  ✗ --brief comma list missed the later task (Task 3): $OUT_HR3"; fail=$((fail+1))
 fi
 OUT_HR4=$(cd "$HR" && bash "$LINT" --brief 4 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR4" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUT_HR4" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ --brief an and list (auth -> Task 4 and billing -> Task 5) tags the earlier task"
 else
   echo "  ✗ --brief and list missed the earlier task (Task 4): $OUT_HR4"; fail=$((fail+1))
 fi
 OUT_HR5=$(cd "$HR" && bash "$LINT" --brief 5 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR5" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUT_HR5" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ --brief an and list (auth -> Task 4 and billing -> Task 5) tags the LATER task too, not just the first"
 else
   echo "  ✗ --brief and list missed the later task (Task 5): $OUT_HR5"; fail=$((fail+1))
 fi
 OUT_HR6=$(cd "$HR" && bash "$LINT" --brief 6 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR6" | grep -A1 '^## Tier' | grep -qF 'R2 (one file + test)'; then
+if printf '%s\n' "$OUT_HR6" | grep -A1 '^## Tier' | grepq -qF 'R2 (one file + test)'; then
   echo "  ✓ --brief a task tag after the section's next ## heading (Parallel layout) never tiers its task — hrsec closes"
 else
   echo "  ✗ --brief a mention outside High-risk surfaces touched still tiered Task 6: $OUT_HR6"; fail=$((fail+1))
 fi
 OUT_HR7=$(cd "$HR" && bash "$LINT" --brief 7 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR7" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)'; then
+if printf '%s\n' "$OUT_HR7" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)'; then
   echo "  ✓ --brief a line reading 'None' still tiers a task it names by tag (the tag decides, not the word)"
 else
   echo "  ✗ --brief a None line with a real task tag failed to tier Task 7: $OUT_HR7"; fail=$((fail+1))
 fi
 OUT_HR8=$(cd "$HR" && bash "$LINT" --brief 8 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HR8" | grep -A1 '^## Tier' | grep -qF 'R1 (docs-only)'; then
+if printf '%s\n' "$OUT_HR8" | grep -A1 '^## Tier' | grepq -qF 'R1 (docs-only)'; then
   echo "  ✓ --brief a prose-only task named in High-risk surfaces still stays R1 (same precedence as a risk-path file)"
 else
   echo "  ✗ --brief prose-only task tier changed by a High-risk mention: $OUT_HR8"; fail=$((fail+1))
 fi
 rm -rf "$HR"
 
+# @@SLICE@@
 # ── --brief Tier: the "High-risk surfaces touched" heading match is
 # case-insensitive — a plan headed "## High-Risk Surfaces Touched" still
 # tiers a task it names, same as the exact-case heading above. Task 1 is
@@ -3068,20 +3140,20 @@ Sequential — Task 2 gets a passing mention here, outside the section above.
 Default: stop.
 EOF
 OUT_HRC1=$(cd "$HRC" && bash "$LINT" --brief 1 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HRC1" | grep -A1 '^## Tier' | grep -qF 'R4 (high-risk)' \
+if printf '%s\n' "$OUT_HRC1" | grep -A1 '^## Tier' | grepq -qF 'R4 (high-risk)' \
   && [ "$(printf '%s\n' "$OUT_HRC1" | grep -A1 '^## Reviewers' | tail -1)" = '`none` — the track-end review covers this task' ]; then
   echo "  ✓ --brief a mixed-case '## High-Risk Surfaces Touched' heading tiers its named task R4; Reviewers none (track-end review)"
 else
   echo "  ✗ --brief mixed-case High-Risk heading did not tier Task 1: $OUT_HRC1"; fail=$((fail+1))
 fi
 OUT_HRC2=$(cd "$HRC" && bash "$LINT" --brief 2 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HRC2" | grep -A1 '^## Tier' | grep -qF 'R2 (one file + test)'; then
+if printf '%s\n' "$OUT_HRC2" | grep -A1 '^## Tier' | grepq -qF 'R2 (one file + test)'; then
   echo "  ✓ --brief a mention after the mixed-case section's next ## heading never tiers Task 2"
 else
   echo "  ✗ --brief a mention outside the mixed-case High-Risk section still tiered Task 2: $OUT_HRC2"; fail=$((fail+1))
 fi
 OUT_HRC3=$(cd "$HRC" && bash "$LINT" --brief 3 plan.md 2>/dev/null) || true
-if printf '%s\n' "$OUT_HRC3" | grep -A1 '^## Tier' | grep -qF 'R1 (docs-only)'; then
+if printf '%s\n' "$OUT_HRC3" | grep -A1 '^## Tier' | grepq -qF 'R1 (docs-only)'; then
   echo "  ✓ --brief a prose-only task named in the mixed-case High-Risk section still stays R1"
 else
   echo "  ✗ --brief prose-only task tier changed by the mixed-case High-Risk mention: $OUT_HRC3"; fail=$((fail+1))
@@ -3132,7 +3204,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 if OUT_FA=$(bash "$LINT" "$TMP/fence-a.md" 2>&1); then
-  if printf '%s\n' "$OUT_FA" | grep -qF 'every task carries a Command (2/2)'; then
+  if printf '%s\n' "$OUT_FA" | grepq -qF 'every task carries a Command (2/2)'; then
     echo "  ✓ plan-lint.sh: a fenced phantom '### Task 9' never becomes a real task (2/2)"
   else
     echo "  ✗ plan-lint.sh miscounted tasks with a fenced phantom heading: $OUT_FA"; fail=$((fail+1))
@@ -3141,10 +3213,10 @@ else
   echo "  ✗ plan-lint.sh failed a valid plan whose Task 1 carries a fenced edit spec: $OUT_FA"; fail=$((fail+1))
 fi
 OUT_FA_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-a.md" 2>&1)
-if printf '%s\n' "$OUT_FA_BRIEF" | grep -qF '### Task 9: x' \
-  && printf '%s\n' "$OUT_FA_BRIEF" | grep -qF '## Not a section' \
-  && printf '%s\n' "$OUT_FA_BRIEF" | grep -qF -- '- [ ] **Files:** y' \
-  && printf '%s\n' "$OUT_FA_BRIEF" | grep -qF 'NEW:'; then
+if printf '%s\n' "$OUT_FA_BRIEF" | grepq -qF '### Task 9: x' \
+  && printf '%s\n' "$OUT_FA_BRIEF" | grepq -qF '## Not a section' \
+  && printf '%s\n' "$OUT_FA_BRIEF" | grepq -qF -- '- [ ] **Files:** y' \
+  && printf '%s\n' "$OUT_FA_BRIEF" | grepq -qF 'NEW:'; then
   echo "  ✓ plan-lint.sh --brief 1 prints every fenced line through the closing fence"
 else
   echo "  ✗ plan-lint.sh --brief 1 cut the brief at the fenced content: $OUT_FA_BRIEF"; fail=$((fail+1))
@@ -3152,8 +3224,8 @@ fi
 # The CLOSING fence delimiter itself is printed, and parsing
 # resumes correctly after it — the real Command field (never swallowed by
 # the fence) still shows as "true".
-if printf '%s\n' "$OUT_FA_BRIEF" | grep -qF -- '```' \
-  && printf '%s\n' "$OUT_FA_BRIEF" | grep -A1 '^## Command' | grep -qF 'true'; then
+if printf '%s\n' "$OUT_FA_BRIEF" | grepq -qF -- '```' \
+  && printf '%s\n' "$OUT_FA_BRIEF" | grep -A1 '^## Command' | grepq -qF 'true'; then
   echo "  ✓ plan-lint.sh --brief 1 prints the closing fence and resumes the real Command after it"
 else
   echo "  ✗ plan-lint.sh --brief 1 lost the closing fence or the Command after it: $OUT_FA_BRIEF"; fail=$((fail+1))
@@ -3185,8 +3257,8 @@ Default: stop.
 EOF
 OUT_FF_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-files.md" 2>&1)
 ALLOWED_FF=$(printf '%s\n' "$OUT_FF_BRIEF" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_FF" | grep -qF -- '- app/real.rb' \
-  && ! printf '%s\n' "$ALLOWED_FF" | grep -qF -- 'app/leaked.rb'; then
+if printf '%s\n' "$ALLOWED_FF" | grepq -qF -- '- app/real.rb' \
+  && ! printf '%s\n' "$ALLOWED_FF" | grepq -qF -- 'app/leaked.rb'; then
   echo "  ✓ plan-lint.sh --brief 1: a fenced line right after Files never widens Files allowed"
 else
   echo "  ✗ plan-lint.sh --brief 1 leaked a fenced path into Files allowed: $ALLOWED_FF"; fail=$((fail+1))
@@ -3198,9 +3270,9 @@ fi
 # `## Files allowed`.
 PLANTEXT_FF=$(printf '%s\n' "$OUT_FF_BRIEF" | awk '/^## Plan text/{f=1;next} /^## /{f=0} f')
 COMMAND_FF=$(printf '%s\n' "$OUT_FF_BRIEF" | awk '/^## Command/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$PLANTEXT_FF" | grep -qF -- '`app/leaked.rb`' \
-  && ! printf '%s\n' "$COMMAND_FF" | grep -qF -- '`app/leaked.rb`' \
-  && ! printf '%s\n' "$ALLOWED_FF" | grep -qF -- 'app/leaked.rb'; then
+if printf '%s\n' "$PLANTEXT_FF" | grepq -qF -- '`app/leaked.rb`' \
+  && ! printf '%s\n' "$COMMAND_FF" | grepq -qF -- '`app/leaked.rb`' \
+  && ! printf '%s\n' "$ALLOWED_FF" | grepq -qF -- 'app/leaked.rb'; then
   echo "  ✓ plan-lint.sh --brief 1: a fenced line right after Files prints under '## Plan text', never Command or Files allowed"
 else
   echo "  ✗ plan-lint.sh --brief 1 misplaced the fenced line after Files: PLANTEXT=[$PLANTEXT_FF] COMMAND=[$COMMAND_FF]"; fail=$((fail+1))
@@ -3237,7 +3309,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUT_FFL_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-files-last.md" 2>&1)
-if printf '%s\n' "$OUT_FFL_BRIEF" | grep -A5 '^## Plan text' | grep -qF -- '`app/leaked2.rb`'; then
+if printf '%s\n' "$OUT_FFL_BRIEF" | grep -A5 '^## Plan text' | grepq -qF -- '`app/leaked2.rb`'; then
   echo "  ✓ plan-lint.sh --brief 1: a fenced line after the task's LAST field still prints under '## Plan text'"
 else
   echo "  ✗ plan-lint.sh --brief 1 dropped a fenced line after the task's last field: $OUT_FFL_BRIEF"; fail=$((fail+1))
@@ -3268,7 +3340,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUT_PRE_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-pre.md" 2>&1)
-if printf '%s\n' "$OUT_PRE_BRIEF" | grep -qF 'pre-field fenced note'; then
+if grep -qF 'pre-field fenced note' <<<"$OUT_PRE_BRIEF"; then
   echo "  ✓ plan-lint.sh --brief 1 keeps a fence that opens before the first field"
 else
   echo "  ✗ plan-lint.sh --brief 1 dropped a fence that opened before the first field: $OUT_PRE_BRIEF"; fail=$((fail+1))
@@ -3300,7 +3372,7 @@ EOF
 if OUT_FP=$(bash "$LINT" "$TMP/fence-failpolicy.md" 2>&1); then
   echo "  ✗ plan-lint.sh passed a plan whose only '## Failure policy' is fenced: $OUT_FP"; fail=$((fail+1))
 else
-  if printf '%s\n' "$OUT_FP" | grep -qF "missing '## Failure policy'"; then
+  if printf '%s\n' "$OUT_FP" | grepq -qF "missing '## Failure policy'"; then
     echo "  ✓ plan-lint.sh: a fenced '## Failure policy' heading never satisfies the check"
   else
     echo "  ✗ plan-lint.sh failed for the wrong reason on the fenced Failure-policy plan: $OUT_FP"; fail=$((fail+1))
@@ -3347,7 +3419,7 @@ cat > "$TMP/fence-own-contract.md" <<'EOF'
 ```
 EOF
 if OUT_FOWN=$(bash "$LINT" "$TMP/fence-own-plan.md" "$TMP/fence-own-contract.md" 2>&1); then
-  if printf '%s\n' "$OUT_FOWN" | grep -qF 'every touched file has exactly one owner'; then
+  if printf '%s\n' "$OUT_FOWN" | grepq -qF 'every touched file has exactly one owner'; then
     echo "  ✓ plan-lint.sh: a fenced duplicate '## File ownership' section never dual-owns a path"
   else
     echo "  ✗ plan-lint.sh passed but without the expected ownership line: $OUT_FOWN"; fail=$((fail+1))
@@ -3357,8 +3429,8 @@ else
 fi
 OUT_FOWN_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-own-plan.md" "$TMP/fence-own-contract.md" 2>&1)
 ALLOWED_FOWN=$(printf '%s\n' "$OUT_FOWN_BRIEF" | awk '/^## Files allowed/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$ALLOWED_FOWN" | grep -qF -- '- app/real.rb' \
-  && ! printf '%s\n' "$ALLOWED_FOWN" | grep -qF -- 'app/fake.rb'; then
+if printf '%s\n' "$ALLOWED_FOWN" | grepq -qF -- '- app/real.rb' \
+  && ! printf '%s\n' "$ALLOWED_FOWN" | grepq -qF -- 'app/fake.rb'; then
   echo "  ✓ plan-lint.sh --brief 1: a fenced '## File ownership' entry never leaks into Files allowed"
 else
   echo "  ✗ plan-lint.sh --brief 1 leaked a fenced ownership entry into Files allowed: $ALLOWED_FOWN"; fail=$((fail+1))
@@ -3394,7 +3466,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 if OUT_FB=$(bash "$LINT" "$TMP/fence-b.md" 2>&1); then
-  if printf '%s\n' "$OUT_FB" | grep -qF 'every task carries a Command (1/1)'; then
+  if printf '%s\n' "$OUT_FB" | grepq -qF 'every task carries a Command (1/1)'; then
     echo "  ✓ plan-lint.sh: a 3-backtick fence nested inside a 4-backtick fence stays literal"
   else
     echo "  ✗ plan-lint.sh miscounted tasks with a nested fence: $OUT_FB"; fail=$((fail+1))
@@ -3427,13 +3499,14 @@ FENCE_C_LINE=$(grep -n '^```$' "$TMP/fence-c.md" | head -1 | cut -d: -f1)
 if OUT_FC=$(bash "$LINT" "$TMP/fence-c.md" 2>&1); then
   echo "  ✗ plan-lint.sh passed a plan with an unclosed code fence: $OUT_FC"; fail=$((fail+1))
 else
-  if printf '%s\n' "$OUT_FC" | grep -qF "unclosed code fence opened at line $FENCE_C_LINE"; then
+  if printf '%s\n' "$OUT_FC" | grepq -qF "unclosed code fence opened at line $FENCE_C_LINE"; then
     echo "  ✓ plan-lint.sh: an unclosed code fence fails, naming its opening line ($FENCE_C_LINE)"
   else
     echo "  ✗ plan-lint.sh did not name the unclosed fence's opening line: $OUT_FC"; fail=$((fail+1))
   fi
 fi
 
+# @@SLICE@@
 # ── R2/R3 reviewers: every R2/R3 task is `none` (the track-end review covers it) ──
 # however many R2/R3 tasks the plan holds or how they depend on each other;
 # R1 stays none; the R4 Round 2 line names the widened class list.
@@ -3466,7 +3539,7 @@ mkplan_rc "$TMP/rc-one.md" <<'EOF'
 - **Done when:** true
 EOF
 RC1=$(rv 1 "$TMP/rc-one.md")
-if [ "$RC1" = "$NOTEXT" ] && ! printf '%s' "$RC1" | grep -qF 'lens: spec'; then
+if [ "$RC1" = "$NOTEXT" ] && ! printf '%s' "$RC1" | grepq -qF 'lens: spec'; then
   echo "  ✓ --brief: the plan's only R2/R3 code task (R4 + docs tasks beside it) is none, no in-task lenses"
 else
   echo "  ✗ --brief one R2/R3 task Reviewers wrong: $RC1"; fail=$((fail+1))
@@ -3528,7 +3601,7 @@ else echo "  ✗ --brief chain not none everywhere"; fail=$((fail+1)); fi
 if [ "$TH_OK" = 1 ]; then echo "  ✓ --brief: three independent R2/R3 tasks are all none"
 else echo "  ✗ --brief three independent tasks not all none"; fail=$((fail+1)); fi
 # no in-task line survives: none of the R2/R3 outputs names a lens or a combined review
-if ! rv 1 "$TMP/rc-chain.md" | grep -qi 'lens\|combined\|in-task'; then
+if ! rv 1 "$TMP/rc-chain.md" | grepq -qi 'lens\|combined\|in-task'; then
   echo "  ✓ --brief: an R2/R3 Reviewers line names no in-task lens and no combined review"
 else echo "  ✗ --brief in-task text survives: $(rv 1 "$TMP/rc-chain.md")"; fail=$((fail+1)); fi
 
@@ -3556,10 +3629,10 @@ TRC=0; TOUT=$(bash "$LINT" "$TMP/thai-plan.md" 2>&1) || TRC=$?
 TBRIEF=$(bash "$LINT" --brief 1 "$TMP/thai-plan.md" 2>/dev/null)
 TGOAL=$(printf '%s\n' "$TBRIEF" | awk '/^## Goal/{f=1;next} /^## /{f=0} f')
 TDONE=$(printf '%s\n' "$TBRIEF" | awk '/^## Done when/{f=1;next} /^## /{f=0} f')
-if [ "$TRC" -eq 0 ] && printf '%s' "$TOUT" | grep -q 'plan-lint: PASS' \
-  && printf '%s' "$TGOAL" | grep -qxF 'สคริปต์ที่อ่านแผนภาษาไทยได้ครบ' \
-  && printf '%s\n' "$TBRIEF" | grep -qxF '# Task 1: ปรับสคริปต์ให้พิมพ์ข้อความภาษาไทย' \
-  && printf '%s' "$TDONE" | grep -qxF 'คำสั่งผ่านและไฟล์ถูกแก้ตามที่ตกลง'; then
+if [ "$TRC" -eq 0 ] && printf '%s' "$TOUT" | grepq -q 'plan-lint: PASS' \
+  && printf '%s' "$TGOAL" | grepq -qxF 'สคริปต์ที่อ่านแผนภาษาไทยได้ครบ' \
+  && printf '%s\n' "$TBRIEF" | grepq -qxF '# Task 1: ปรับสคริปต์ให้พิมพ์ข้อความภาษาไทย' \
+  && printf '%s' "$TDONE" | grepq -qxF 'คำสั่งผ่านและไฟล์ถูกแก้ตามที่ตกลง'; then
   echo "  ✓ Thai-prose plan (English field labels): lint PASS and --brief 1 prints the Thai Goal + Done when"
 else
   echo "  ✗ Thai-prose plan: rc=$TRC lint=$TOUT | Goal=$TGOAL | Done=$TDONE"; fail=$((fail+1))
@@ -3620,15 +3693,15 @@ EOF
 CSB=$(bash "$LINT" --brief 1 "$TMP/cs-plan.md" "$TMP/cs-contract.md" 2>/dev/null)
 CSSEC=$(printf '%s\n' "$CSB" | awk '/^## Canonical sentences/{f=1;next} /^## /{f=0} f')
 CSNEXT=$(printf '%s\n' "$CSB" | awk '/^## Change/{getline; getline; print; exit}')
-if printf '%s\n' "$CSB" | grep -qxF '## Canonical sentences' \
+if printf '%s\n' "$CSB" | grepq -qxF '## Canonical sentences' \
   && [ "$CSSEC" = "$(printf 'C1:\n> First quoted rule with `code`.\nC3:\n> Third rule line one.\n> Third rule line two.')" ] \
-  && ! printf '%s' "$CSB" | grep -qF 'Tenth rule' \
+  && ! printf '%s' "$CSB" | grepq -qF 'Tenth rule' \
   && [ "$CSNEXT" = "## Canonical sentences" ]; then
   echo "  ✓ --brief: cited C1 + C3 quoted in id order right after Change; uncited C10 absent"
 else echo "  ✗ --brief canonical sentences: $CSSEC"; fail=$((fail+1)); fi
 CS2=$(bash "$LINT" --brief 2 "$TMP/cs-plan.md" "$TMP/cs-contract.md" 2>/dev/null)
 CS1N=$(bash "$LINT" --brief 1 "$TMP/cs-plan.md" 2>/dev/null)
-if ! printf '%s' "$CS2" | grep -qF 'Canonical sentences' && ! printf '%s' "$CS1N" | grep -qF 'Canonical sentences'; then
+if ! printf '%s' "$CS2" | grepq -qF 'Canonical sentences' && ! printf '%s' "$CS1N" | grepq -qF 'Canonical sentences'; then
   echo "  ✓ --brief: no cited id, or no contract, prints no Canonical sentences section"
 else echo "  ✗ --brief printed a Canonical sentences section without a cite or contract"; fail=$((fail+1)); fi
 
@@ -3787,26 +3860,26 @@ EOF
 TP="$TMP/2026-09-30-demo-feat.md"
 mk_tracks_plan "$TP"
 TRC=0; TOUT=$(bash "$LINT" "$TP" 2>&1) || TRC=$?
-if [ "$TRC" -eq 0 ] && printf '%s' "$TOUT" | grep -q 'PASS'; then
+if [ "$TRC" -eq 0 ] && printf '%s' "$TOUT" | grepq -q 'PASS'; then
   echo "  ✓ tracks: a valid two-track plan passes"
 else echo "  ✗ tracks: valid two-track plan failed: $TOUT"; fail=$((fail+1)); fi
 
 mk_tracks_plan "$TMP/2026-09-30-same-file.md" '`src/alpha.sh`'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-same-file.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'src/alpha.sh' && printf '%s' "$TOUT" | grep -q 'plan-lint: FAIL'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'src/alpha.sh' && printf '%s' "$TOUT" | grepq -q 'plan-lint: FAIL'; then
   echo "  ✓ tracks: one file edited in two tracks fails and names the file"
 else echo "  ✗ tracks: cross-track shared file passed or unnamed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 mk_tracks_plan "$TMP/2026-09-30-mid-cross.md" '`src/gamma.sh`' 'Task 1' 'Task 1'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-mid-cross.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'Task 4.*Task 1'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'Task 4.*Task 1'; then
   echo "  ✓ tracks: Blocked by across tracks at a mid-track task fails"
 else echo "  ✗ tracks: mid-track cross Blocked by passed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 mk_tracks_plan "$TMP/2026-09-30-wrap-cross.md" '`src/gamma.sh`' 'Task 1' "Task 3,
   Task 1"
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-wrap-cross.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'Task 4.*Task 1'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'Task 4.*Task 1'; then
   echo "  ✓ tracks: a cross-track ref on a wrapped Blocked by line fails too"
 else echo "  ✗ tracks: wrapped cross-track ref passed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
@@ -3840,13 +3913,13 @@ NT_LAYOUT='Two lanes run in parallel, one owner each.'
 NT_MSG='non-Sequential layout with no ## Tracks, and Task'
 mk_notracks_plan "$TMP/2026-09-30-nt-share.md" "$NT_LAYOUT" '`src/alpha.sh`'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-nt-share.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -qF "  ✗ $NT_MSG 1 and Task 2 share src/alpha.sh — add ## Tracks (write-plan step 2)"; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -qF "  ✗ $NT_MSG 1 and Task 2 share src/alpha.sh — add ## Tracks (write-plan step 2)"; then
   echo "  ✓ no-Tracks: a Parallel plan whose two tasks share a file fails with the add-Tracks message"
 else echo "  ✗ no-Tracks: shared file not failed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 mk_notracks_plan "$TMP/2026-09-30-nt-block.md" "$NT_LAYOUT" '' 'Task 1'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-nt-block.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -qF "  ✗ $NT_MSG 2 is Blocked by Task 1 — add ## Tracks (write-plan step 2)"; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -qF "  ✗ $NT_MSG 2 is Blocked by Task 1 — add ## Tracks (write-plan step 2)"; then
   echo "  ✓ no-Tracks: a Parallel plan with a Blocked-by edge fails with the add-Tracks message"
 else echo "  ✗ no-Tracks: Blocked-by edge not failed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
@@ -3857,13 +3930,13 @@ mk_notracks_plan "$TMP/2026-09-30-nt-tracks.md" "$NT_LAYOUT" '' 'Task 1' "$NT_TR
 nt_tracks_body=$(awk '/^### Task 1/{print; print "- **Track:** A"; next} /^### Task 2/{print; print "- **Track:** B"; next} {print}' "$TMP/2026-09-30-nt-tracks.md")
 printf '%s\n' "$nt_tracks_body" > "$TMP/2026-09-30-nt-tracks.md"
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-nt-tracks.md" 2>&1) || TRC=$?
-if ! printf '%s' "$TOUT" | grep -qF "$NT_MSG" && printf '%s' "$TOUT" | grep -qF 'tracks: 2 tracks'; then
+if ! printf '%s' "$TOUT" | grepq -qF "$NT_MSG" && printf '%s' "$TOUT" | grepq -qF 'tracks: 2 tracks'; then
   echo "  ✓ no-Tracks: the same Parallel plan with ## Tracks gets no add-Tracks message"
 else echo "  ✗ no-Tracks: a plan with ## Tracks still got the message (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 mk_notracks_plan "$TMP/2026-09-30-nt-seq.md" 'Sequential — single owner.' '`src/alpha.sh`' 'Task 1'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-nt-seq.md" 2>&1) || TRC=$?
-if [ "$TRC" -eq 0 ] && ! printf '%s' "$TOUT" | grep -qF "$NT_MSG"; then
+if [ "$TRC" -eq 0 ] && ! printf '%s' "$TOUT" | grepq -qF "$NT_MSG"; then
   echo "  ✓ no-Tracks: a Sequential plan sharing a file and a Blocked-by edge passes"
 else echo "  ✗ no-Tracks: Sequential plan wrongly failed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
@@ -3897,45 +3970,45 @@ else echo "  ✗ --brief: indented steps (lint rc=$TRC, order=[$SB_ORDER]): $TOU
 
 mk_tracks_plan "$TMP/2026-09-30-bad-id.md" '`src/gamma.sh`' 'Task 1' 'Task 3' 'Z'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-bad-id.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'Task 2.*Z'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'Task 2.*Z'; then
   echo "  ✓ tracks: a task naming a track absent from ## Tracks fails"
 else echo "  ✗ tracks: unknown track id passed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 mk_tracks_plan "$TMP/2026-09-30-unlisted.md" '`src/gamma.sh`' 'Task 1' 'Task 3' 'B'
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-unlisted.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'Task 2 names track B but the ## Tracks line for B does not list it'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'Task 2 names track B but the ## Tracks line for B does not list it'; then
   echo "  ✓ tracks: a task whose Track field disagrees with the ## Tracks member list fails"
 else echo "  ✗ tracks: Track field vs member list mismatch passed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 # Task 2 loses its Track line (the second **Track:** in the file)
 awk '/^- \*\*Track:\*\*/ { n++; if (n == 2) next } { print }' "$TP" > "$TMP/2026-09-30-no-track.md"
 TRC=0; TOUT=$(bash "$LINT" "$TMP/2026-09-30-no-track.md" 2>&1) || TRC=$?
-if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grep -q 'Task 2.*no Track'; then
+if [ "$TRC" -ne 0 ] && printf '%s' "$TOUT" | grepq -q 'Task 2.*no Track'; then
   echo "  ✓ tracks: a task with no Track fails when the plan has ## Tracks"
 else echo "  ✗ tracks: Track-less task passed (rc=$TRC): $TOUT"; fail=$((fail+1)); fi
 
 # --brief: a task in a track gets the track worktree; tier R2/R3 gets no in-task review
 TB=$(bash "$LINT" --brief 2 "$TP" 2>/dev/null)
-if printf '%s\n' "$TB" | grep -qE '^`git worktree add -b demo-feat/a-first-lane \.worktrees/demo-feat-a-first-lane` — cd there' \
-  && printf '%s\n' "$TB" | grep -qE '^- Edit only Files allowed under \.worktrees/demo-feat-a-first-lane, except update the canonical receipt at .+ in the base checkout' \
-  && ! printf '%s\n' "$TB" | grep -q -- '-t2-'; then
+if printf '%s\n' "$TB" | grepq -qE '^`git worktree add -b demo-feat/a-first-lane \.worktrees/demo-feat-a-first-lane` — cd there' \
+  && printf '%s\n' "$TB" | grepq -qE '^- Edit only Files allowed under \.worktrees/demo-feat-a-first-lane, except update the canonical receipt at .+ in the base checkout' \
+  && ! printf '%s\n' "$TB" | grepq -q -- '-t2-'; then
   echo "  ✓ --brief: a track task prints the track branch and worktree path"
 else echo "  ✗ --brief track worktree: $(printf '%s\n' "$TB" | sed -n '/^## Worktree/,/^## Goal/p')"; fail=$((fail+1)); fi
 TB5=$(bash "$LINT" --brief 2 "$TP" 2>/dev/null | awk '/^## Bounds/{on=1; next} /^## /{on=0} on')
-if printf '%s\n' "$TB5" | grep -qE 'review/[A-Za-z0-9-]+-task2-<lens>\.md, <lens> one of spec' \
-  && ! printf '%s\n' "$TB5" | grep -q -- '-t2-'; then
+if printf '%s\n' "$TB5" | grepq -qE 'review/[A-Za-z0-9-]+-task2-<lens>\.md, <lens> one of spec' \
+  && ! printf '%s\n' "$TB5" | grepq -q -- '-t2-'; then
   echo "  ✓ --brief Bounds name the report <plan-slug>-task<N>-<lens>.md"
 else echo "  ✗ --brief Bounds report name wrong: $TB5"; fail=$((fail+1)); fi
 TB3=$(bash "$LINT" --brief 3 "$TP" 2>/dev/null)
-if printf '%s\n' "$TB3" | grep -qE '^`git worktree add -b demo-feat/b-second-lane '; then
+if printf '%s\n' "$TB3" | grepq -qE '^`git worktree add -b demo-feat/b-second-lane '; then
   echo "  ✓ --brief: the second track names its own branch"
 else echo "  ✗ --brief second track: $(printf '%s\n' "$TB3" | sed -n '/^## Worktree/,/^## Goal/p')"; fail=$((fail+1)); fi
 PWB=$(bash "$LINT" --brief 2 "$TP" --plan-worktree 2>/dev/null)
 PWR=$(printf '%s\n' "$PWB" | awk '/^## Reviewers/{f=1;next} /^## /{f=0} f')
 PWTIER=$(printf '%s\n' "$PWB" | awk '/^## Tier/{getline; print substr($0,1,2); exit}')
-if printf '%s\n' "$PWB" | grep -qE '^`git worktree add -b demo-feat/plan \.worktrees/demo-feat` — ' \
-  && printf '%s\n' "$PWB" | grep -qE '^- Edit only Files allowed under \.worktrees/demo-feat, except update the canonical receipt at .+ in the base checkout' \
-  && ! printf '%s\n' "$PWB" | grep -q -- '-t2-' \
+if printf '%s\n' "$PWB" | grepq -qE '^`git worktree add -b demo-feat/plan \.worktrees/demo-feat` — ' \
+  && printf '%s\n' "$PWB" | grepq -qE '^- Edit only Files allowed under \.worktrees/demo-feat, except update the canonical receipt at .+ in the base checkout' \
+  && ! printf '%s\n' "$PWB" | grepq -q -- '-t2-' \
   && { [ "$PWTIER" = R4 ] || [ "$PWR" = '`none` — the track-end review covers this task' ]; }; then
   echo "  ✓ --brief --plan-worktree: Worktree, Bounds and Reviewers name the plan worktree"
 else echo "  ✗ --brief --plan-worktree: $(printf '%s\n' "$PWB" | sed -n '/^## Worktree/,/^## Goal/p') / $PWR"; fail=$((fail+1)); fi
@@ -3952,8 +4025,8 @@ esac
 NT="$TMP/2026-09-30-plain-feat.md"
 awk '/^## Tracks$/ { skip = 1; next } skip && /^## / { skip = 0 } skip { next } /^- \*\*Track:\*\*/ { next } { print }' "$TP" > "$NT"
 NB=$(bash "$LINT" --brief 2 "$NT" 2>/dev/null)
-if printf '%s\n' "$NB" | grep -qE '^`git worktree add -b [a-z0-9-]+/t2-build-beta \.worktrees/[a-z0-9-]+-t2-build-beta` — cd there for every command; the name says which task it holds$' \
-  && printf '%s\n' "$NB" | grep -qF '`none` — the track-end review covers this task'; then
+if printf '%s\n' "$NB" | grepq -qE '^`git worktree add -b [a-z0-9-]+/t2-build-beta \.worktrees/[a-z0-9-]+-t2-build-beta` — cd there for every command; the name says which task it holds$' \
+  && printf '%s\n' "$NB" | grepq -qF '`none` — the track-end review covers this task'; then
   echo "  ✓ --brief: a plan with no ## Tracks keeps the per-task worktree line; Reviewers is the track-end none"
 else echo "  ✗ --brief plain plan drifted: $(printf '%s\n' "$NB" | sed -n '/^## Worktree/,/^## Goal/p')"; fail=$((fail+1)); fi
 NRC=0; NOUT=$(bash "$LINT" "$NT" 2>&1) || NRC=$?
@@ -3987,8 +4060,8 @@ Sequential — single owner.
 - **Command:** `bash a/two.sh`
 EOF
 NFRC=0; NFOUT=$(bash "$LINT" "$NF/plan.md" 2>&1) || NFRC=$?
-if [ "$NFRC" -eq 1 ] && printf '%s\n' "$NFOUT" | grep -qF '✗ missing Files: Task 2: no files line' \
-  && ! printf '%s\n' "$NFOUT" | grep -qF 'Task 1: has files'; then
+if [ "$NFRC" -eq 1 ] && printf '%s\n' "$NFOUT" | grepq -qF '✗ missing Files: Task 2: no files line' \
+  && ! printf '%s\n' "$NFOUT" | grepq -qF 'Task 1: has files'; then
   echo "  ✓ lint FAILs a task with no Files line, naming only that task"
 else echo "  ✗ Files-less task lint (rc=$NFRC): $NFOUT"; fail=$((fail+1)); fi
 NBRC=0; NBOUT=$(bash "$LINT" --brief 2 "$NF/plan.md" 2>"$NF/err") || NBRC=$?
@@ -3996,6 +4069,7 @@ if [ "$NBRC" -ne 0 ] && [ -z "$NBOUT" ] && grep -qF 'missing Files: Task 2: no f
   echo "  ✓ --brief on a Files-less task exits non-zero with the lint message, no brief"
 else echo "  ✗ Files-less task --brief (rc=$NBRC): $NBOUT / $(cat "$NF/err")"; fail=$((fail+1)); fi
 
+# @@SLICE@@
 # ── Do-not-touch prose lines never become forbidden paths ────────────────
 DP="$TMP/dnt"; mkdir -p "$DP"
 cat > "$DP/plan.md" <<'EOF'
@@ -4064,23 +4138,23 @@ else
 fi
 TR2_READ=$(printf '%s\n' "$TR2" | awk '/^## Read first/{f=1;next} /^## /{f=0} f')
 TR1_READ=$(bash "$LINT" --brief 1 "$TMP/brief-plan.md" "$TMP/brief-contract.md" 2>/dev/null | awk '/^## Read first/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$TR2_READ" | grep -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan/task-01.md" \
-  && printf '%s\n' "$TR2_READ" | grep -qF 'ui/existing-form.tsx' \
-  && ! printf '%s\n' "$TR1_READ" | grep -qF 'docs/rolepod/tasks/'; then
+if printf '%s\n' "$TR2_READ" | grepq -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan/task-01.md" \
+  && printf '%s\n' "$TR2_READ" | grepq -qF 'ui/existing-form.tsx' \
+  && ! printf '%s\n' "$TR1_READ" | grepq -qF 'docs/rolepod/tasks/'; then
   echo "  ✓ --brief adds the Blocked-by task record file to Read first (none for a task with no blockers)"
 else
   echo "  ✗ --brief task-record Read first wrong: T2=[$TR2_READ] T1=[$TR1_READ]"; fail=$((fail+1))
 fi
 sed 's/^- \*\*Blocked by:\*\* Task 1$/- **Blocked by:** Task 1, Task 2/' "$TMP/brief-plan.md" > "$TMP/brief-plan-multi.md"
 TR3_READ=$(bash "$LINT" --brief 3 "$TMP/brief-plan-multi.md" "$TMP/brief-contract.md" 2>/dev/null | awk '/^## Read first/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$TR3_READ" | grep -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan-multi/task-01.md" \
-  && printf '%s\n' "$TR3_READ" | grep -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan-multi/task-02.md"; then
+if printf '%s\n' "$TR3_READ" | grepq -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan-multi/task-01.md" \
+  && printf '%s\n' "$TR3_READ" | grepq -qxF "$BASE_ROOT/docs/rolepod/tasks/brief-plan-multi/task-02.md"; then
   echo "  ✓ --brief lists every Blocked-by task record file, zero-padded, in the plan-named folder"
 else
   echo "  ✗ --brief multi-blocker records wrong: [$TR3_READ]"; fail=$((fail+1))
 fi
 TR_WRITE="- Write your decision brief to $BASE_ROOT/docs/rolepod/tasks/brief-plan/task-02.md on the base checkout; its Handoff section is at most ~15 lines, only what a Blocked-by task consumes (signatures, invariants). Never edit the plan file."
-if printf '%s\n' "$TR2" | grep -qxF -- "$TR_WRITE"; then
+if printf '%s\n' "$TR2" | grepq -qxF -- "$TR_WRITE"; then
   echo "  ✓ --brief carries the generated decision-brief write line"
 else
   echo "  ✗ --brief missed the decision-brief write line"; fail=$((fail+1))
@@ -4096,8 +4170,8 @@ else
 fi
 TR_BOUNDS=$(printf '%s\n' "$TR2" | awk '/^## Bounds$/{f=1;next} /^## /{f=0} f')
 TR_ALLOWED=$(printf '%s\n' "$TR2" | awk '/^## Files allowed$/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$TR_BOUNDS" | grep -qF "except update the canonical receipt at $TR_EXPECTED_RECEIPT in the base checkout; no other base-checkout path is allowed" \
-  && printf '%s\n' "$TR_ALLOWED" | grep -qxF -- "- Canonical task receipt $TR_EXPECTED_RECEIPT (base checkout only)"; then
+if printf '%s\n' "$TR_BOUNDS" | grepq -qF "except update the canonical receipt at $TR_EXPECTED_RECEIPT in the base checkout; no other base-checkout path is allowed" \
+  && printf '%s\n' "$TR_ALLOWED" | grepq -qxF -- "- Canonical task receipt $TR_EXPECTED_RECEIPT (base checkout only)"; then
   echo "  ✓ --brief aligns the canonical base receipt with Files allowed and worktree bounds"
 else
   echo "  ✗ --brief receipt bounds/allow-list wrong: bounds=[$TR_BOUNDS] allowed=[$TR_ALLOWED]"; fail=$((fail+1))
@@ -4136,10 +4210,10 @@ ho_rd() { (cd "$HO" && bash "$LINT" --brief 2 "$HO/ho-plan-2026-10-05.md" 2>/dev
 # (a) a filled Handoff prints "Handoff of Task 1 (full receipt <abs>):" and its lines.
 printf '# T1\n\n## Handoff (for Blocked-by tasks)\n- sig: foo(a, b)\n- invariant: bar\n\n## Reviews\nnot this\n' > "$HO_RCPT"
 HO_A=$(ho_rd)
-if printf '%s\n' "$HO_A" | grep -qF "Handoff of Task 1 (full receipt $HO_REAL/docs/rolepod/tasks/ho-plan-2026-10-05/task-01.md):" \
-  && printf '%s\n' "$HO_A" | grep -qxF -- '- sig: foo(a, b)' \
-  && printf '%s\n' "$HO_A" | grep -qxF -- '- invariant: bar' \
-  && ! printf '%s\n' "$HO_A" | grep -qF 'not this'; then
+if printf '%s\n' "$HO_A" | grepq -qF "Handoff of Task 1 (full receipt $HO_REAL/docs/rolepod/tasks/ho-plan-2026-10-05/task-01.md):" \
+  && printf '%s\n' "$HO_A" | grepq -qxF -- '- sig: foo(a, b)' \
+  && printf '%s\n' "$HO_A" | grepq -qxF -- '- invariant: bar' \
+  && ! printf '%s\n' "$HO_A" | grepq -qF 'not this'; then
   echo "  ✓ --brief inlines a Blocked-by task's Handoff lines under a header with the receipt path"
 else
   echo "  ✗ --brief Handoff block wrong: [$HO_A]"; fail=$((fail+1))
@@ -4158,7 +4232,7 @@ fi
 { printf '# T1\n\n## Handoff\n'; for i in 1 2 3 4 5 6 7 8; do printf -- '- line %s %0100d\n' "$i" 0; done; printf '\n## Reviews\n'; } > "$HO_RCPT"
 HO_C=$(ho_rd)
 HO_C_LINES=$(printf '%s\n' "$HO_C" | grep -c '^- line ' || true)
-if printf '%s\n' "$HO_C" | grep -qxF '(cut - the rest is in the receipt)' && [ "$HO_C_LINES" -ge 1 ] && [ "$HO_C_LINES" -lt 8 ]; then
+if printf '%s\n' "$HO_C" | grepq -qxF '(cut - the rest is in the receipt)' && [ "$HO_C_LINES" -ge 1 ] && [ "$HO_C_LINES" -lt 8 ]; then
   echo "  ✓ --brief cuts an over-long Handoff at whole lines with the cut marker"
 else
   echo "  ✗ --brief long Handoff not cut: lines=$HO_C_LINES [$HO_C]"; fail=$((fail+1))
@@ -4167,7 +4241,7 @@ fi
 # (d) a fenced "## x" inside the Handoff does not close the section.
 printf '# T1\n\n## Handoff\n- before\n```\n## x\n- inside\n```\n- after\n\n## Reviews\n' > "$HO_RCPT"
 HO_D=$(ho_rd)
-if printf '%s\n' "$HO_D" | grep -qxF -- '- inside' && printf '%s\n' "$HO_D" | grep -qxF -- '- after'; then
+if printf '%s\n' "$HO_D" | grepq -qxF -- '- inside' && printf '%s\n' "$HO_D" | grepq -qxF -- '- after'; then
   echo "  ✓ --brief keeps a fenced ## heading inside the Handoff section"
 else
   echo "  ✗ --brief fenced heading closed the Handoff: [$HO_D]"; fail=$((fail+1))
@@ -4183,7 +4257,7 @@ else
 fi
 
 # F4: the Return line carries the chat reply cap.
-if printf '%s\n' "$TR2" | grep -q 'chat reply stays within 12 lines'; then
+if printf '%s\n' "$TR2" | grepq -q 'chat reply stays within 12 lines'; then
   echo "  ✓ --brief Return line caps the chat reply at 12 lines"
 else
   echo "  ✗ --brief Return line lacks the 12-line reply cap"; fail=$((fail+1))
@@ -4203,10 +4277,10 @@ for m in lite standard full; do
     case "$m/$t" in
       standard/R3|full/R3) want="$RS_LENS + $RS_SPEC" ;;
       standard/R4) want='`rolepod-reviewer` `lens: security` (depth: checklist, model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) + '"$RS_LENS" ;;
-      full/R4) printf '%s\n' "$got" | grep -qF '`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) + '"$RS_LENS"' + the adversarial pass' && printf '%s\n' "$got" | grep -qF 'else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `'"$RS_SK"'/adversarial-review/SKILL.md`;' && want="${got#Review: }" ;;
+      full/R4) printf '%s\n' "$got" | grepq -qF '`rolepod-reviewer` `lens: security` (depth: full, model: strong, skill: `'"$RS_SK"'/review-security/SKILL.md`) + '"$RS_LENS"' + the adversarial pass' && printf '%s\n' "$got" | grepq -qF 'else `rolepod-reviewer` `lens: adversarial` (model: strong, skill: `'"$RS_SK"'/adversarial-review/SKILL.md`;' && want="${got#Review: }" ;;
     esac
-    printf '%s\n' "$got" | grep -qE 'universal-reviewer|security-engineer|adversarial-reviewer|performance-engineer|ui-ux-designer|system-architect' && { rs_ok=0; echo "  . $m $t: old role name"; }
-    printf '%s\n' "$got" | grep -qF 'lens:' || { rs_ok=0; echo "  . $m $t: no lens:"; }
+    printf '%s\n' "$got" | grepq -qE 'universal-reviewer|security-engineer|adversarial-reviewer|performance-engineer|ui-ux-designer|system-architect' && { rs_ok=0; echo "  . $m $t: old role name"; }
+    printf '%s\n' "$got" | grepq -qF 'lens:' || { rs_ok=0; echo "  . $m $t: no lens:"; }
     [ "$got" = "Review: $want" ] && [ "$(printf '%s\n' "$got" | grep -c .)" -eq 1 ] || { rs_ok=0; echo "  . $m $t: $got"; }
   done
 done
@@ -4216,7 +4290,7 @@ if [ "$(rs --tier R2 --mode standard --match ui)" = "Review: $RS_LENS + \`rolepo
   && [ "$(rs --tier R3 --mode full --match perf,arch)" = "Review: $RS_LENS + \`rolepod-reviewer\` \`lens: perf\` + \`rolepod-reviewer\` \`lens: arch\`" ] \
   && [ "$(rs --tier R2 --mode lite --match ui)" = "Review: $RS_LENS" ] \
   && [ "$(rs --tier R3 --mode lite --match ui,perf)" = "Review: $RS_LENS" ] \
-  && ! rs --tier R4 --mode standard --match ui | grep -qF 'lens: ui'; then
+  && ! rs --tier R4 --mode standard --match ui | grepq -qF 'lens: ui'; then
   echo "  ✓ --review-set --match: Standard / Full R2 and R3 add the role to the lenses; Lite and R4 ignore it"
 else echo "  ✗ --review-set --match wrong"; fail=$((fail+1)); fi
 # A15: every skill path --review-set prints at R4 exists from the repo, a .worktrees checkout and the installed plugin copy.
@@ -4250,11 +4324,11 @@ if [ "$a15_ok" = 1 ] && [ "${#A15_ARR[@]}" -ge 2 ]; then echo "  ✓ --review-se
 else echo "  ✗ --review-set R4 skill paths broken (locations: ${#A15_ARR[@]})"; fail=$((fail+1)); fi
 # ── R2 matched row adds the role; Bounds report names; untagged owner lines ──
 if r2=$(ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=default bash "$LINT" --review-set --tier R2 --match perf 2>/dev/null) \
-  && printf '%s' "$r2" | grep -qF 'lens: spec' && printf '%s' "$r2" | grep -qF 'lens: standards' && printf '%s' "$r2" | grep -qF '`rolepod-reviewer` `lens: perf`'; then
+  && printf '%s' "$r2" | grepq -qF 'lens: spec' && printf '%s' "$r2" | grepq -qF 'lens: standards' && printf '%s' "$r2" | grepq -qF '`rolepod-reviewer` `lens: perf`'; then
   echo "  ✓ --review-set R2 --match perf prints both lenses and the perf lens"
 else echo "  ✗ --review-set R2 --match perf missing a lens or the role: $r2"; fail=$((fail+1)); fi
 b1=$(bash "$LINT" --brief 1 "$TMP/brief-auth.md" 2>/dev/null)
-if printf '%s\n' "$b1" | grep -qF -- '-<lens>.md, <lens> one of spec · standards · security · adversarial · perf · ui · arch.'; then
+if printf '%s\n' "$b1" | grepq -qF -- '-<lens>.md, <lens> one of spec · standards · security · adversarial · perf · ui · arch.'; then
   echo "  ✓ --brief Bounds names <lens>.md with the lens list (B1)"
 else echo "  ✗ --brief Bounds lacks the B1 report line"; fail=$((fail+1)); fi
 cat > "$TMP/l1-plan.md" <<'EOF'
@@ -4277,7 +4351,7 @@ EOF
 printf '# C\n## File ownership\n- `backend-developer`: `api/a.py`\n- `backend-developer`: `api/b.py`\n' > "$TMP/l1-contract.md"
 printf '# C\n## File ownership\n- `backend-developer` (T1): `api/a.py`\n- `backend-developer` (T2): `api/b.py`\n' > "$TMP/l1-tagged.md"
 l1rc=0; l1out=$(bash "$LINT" "$TMP/l1-plan.md" "$TMP/l1-contract.md" 2>&1) || l1rc=$?
-if [ "$l1rc" -ne 0 ] && printf '%s' "$l1out" | grep -qF 'two owner lines for `backend-developer` carry no task tag' \
+if [ "$l1rc" -ne 0 ] && printf '%s' "$l1out" | grepq -qF 'two owner lines for `backend-developer` carry no task tag' \
   && bash "$LINT" "$TMP/l1-plan.md" "$TMP/l1-tagged.md" >/dev/null 2>&1; then
   echo "  ✓ plan-lint L1: two untagged owner lines for one role FAIL; tagged (T1)/(T2) PASS"
 else echo "  ✗ plan-lint L1 wrong (rc=$l1rc): $l1out"; fail=$((fail+1)); fi
@@ -4312,7 +4386,7 @@ for m in lite full; do
   for pair in "brief-auth.md:R4" "brief-tier-r3.md:R3"; do
     pf=${pair%%:*}; pt=${pair##*:}
     b=$(cd "$TMP" && HOME="$HOME_XP" ROLEPOD_REVIEW_AT=pr ROLEPOD_SESSION_MODE=$m ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/$pf" | awk '/^## Reviewers/{getline; print; getline; print; exit}')
-    [ "Review: $(printf '%s\n' "$b" | sed -n '1p')" = "$(rs --tier $pt --mode $m --review-at pr)" ] && ! printf '%s\n' "$b" | grep -q 'Pool on' || { parp_ok=0; echo "  . pr parity $m $pt"; }
+    [ "Review: $(printf '%s\n' "$b" | sed -n '1p')" = "$(rs --tier $pt --mode $m --review-at pr)" ] && ! printf '%s\n' "$b" | grepq -q 'Pool on' || { parp_ok=0; echo "  . pr parity $m $pt"; }
   done
 done
 if [ "$parp_ok" = 1 ]; then echo "  ✓ --brief Reviewers line == the pr --review-set cell under workflow.review = pr, no pool line"
@@ -4392,17 +4466,17 @@ mk3c() { # $1 = out file, $2 = Files of Task 1, $3 = the section body, [$4 = Tas
 c3() { rc=0; C3OUT=$(cd "$TMP" && bash "$LINT" "$1" 2>&1) || rc=$?; }
 mk3c "$TMP/h1.md" '`src/auth/login.ts`' 'None'
 c3 "$TMP/h1.md"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grep -qF '✗ R4 task without a high-risk line: Task 1 — name it under ## High-risk surfaces touched with its surface'; then
+if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grepq -qF '✗ R4 task without a high-risk line: Task 1 — name it under ## High-risk surfaces touched with its surface'; then
   echo "  ✓ plain lint FAILs an R4 task (risk path) with no high-risk line (H1)"
 else echo "  ✗ H1 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 mk3c "$TMP/h2.md" '`src/auth/login.ts`' '- Task 1 — login token check'
 c3 "$TMP/h2.md"
-if [ "$rc" -eq 0 ] && printf '%s\n' "$C3OUT" | grep -qF '✓ every R4 task is named under ## High-risk surfaces touched'; then
+if [ "$rc" -eq 0 ] && printf '%s\n' "$C3OUT" | grepq -qF '✓ every R4 task is named under ## High-risk surfaces touched'; then
   echo "  ✓ plain lint passes once a line names the R4 task and prints the ✓ line (H2)"
 else echo "  ✗ H2 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 mk3c "$TMP/h3.md" '`docs/auth.md`' 'None'
 c3 "$TMP/h3.md"
-if [ "$rc" -eq 0 ] && ! printf '%s\n' "$C3OUT" | grep -qE 'R4 task|every R4'; then
+if [ "$rc" -eq 0 ] && ! printf '%s\n' "$C3OUT" | grepq -qE 'R4 task|every R4'; then
   echo "  ✓ a prose-only task prints no 3c line (H3)"
 else echo "  ✗ H3 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 mkdir -p "$TMP/h4root/.rolepod" "$TMP/h4root/plans"
@@ -4410,22 +4484,22 @@ git -C "$TMP/h4root" init -q
 printf '+src/money/\n' > "$TMP/h4root/.rolepod/risk-paths"
 mk3c "$TMP/h4root/plans/h4.md" '`src/money/split.ts`' 'None'
 rc=0; C3OUT=$(cd "$TMP/h4root" && bash "$LINT" plans/h4.md 2>&1) || rc=$?
-if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grep -qF 'R4 task without a high-risk line: Task 1'; then
+if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grepq -qF 'R4 task without a high-risk line: Task 1'; then
   echo "  ✓ a .rolepod/risk-paths path makes the task R4 for 3c (H4)"
 else echo "  ✗ H4 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 mk3c "$TMP/h5.md" '`src/auth/login.ts`' '- Task 2 — webhook signature' '`src/webhook/sign.ts`'
 c3 "$TMP/h5.md"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grep -qF 'Task 1 —' && ! printf '%s\n' "$C3OUT" | grep -qF 'without a high-risk line: Task 2'; then
+if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grepq -qF 'Task 1 —' && ! printf '%s\n' "$C3OUT" | grepq -qF 'without a high-risk line: Task 2'; then
   echo "  ✓ two R4 tasks, one named: only the unnamed task is reported (H5)"
 else echo "  ✗ H5 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 mk3c "$TMP/h6.md" '`src/auth/login.ts`' '- auth is touched'
 c3 "$TMP/h6.md"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grep -qF 'R4 task without a high-risk line: Task 1'; then
+if [ "$rc" -eq 1 ] && printf '%s\n' "$C3OUT" | grepq -qF 'R4 task without a high-risk line: Task 1'; then
   echo "  ✓ a section line with no task tag does not satisfy 3c (H6)"
 else echo "  ✗ H6 wrong rc=$rc: $C3OUT"; fail=$((fail+1)); fi
 # --brief never FAILs on this rule: an R4 task without a line still prints its brief.
 rc=0; B3=$(cd "$TMP" && bash "$LINT" --brief 1 "$TMP/h1.md") || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$B3" | grep -A1 '^## Tier' | grep -qF 'R4'; then
+if [ "$rc" -eq 0 ] && printf '%s\n' "$B3" | grep -A1 '^## Tier' | grepq -qF 'R4'; then
   echo "  ✓ --brief prints an R4 task without a high-risk line (exit 0)"
 else echo "  ✗ --brief on an unnamed R4 task wrong rc=$rc"; fail=$((fail+1)); fi
 
@@ -4469,24 +4543,24 @@ cat > "$NS/contract.md" <<'CONTRACT'
 - `backend-developer`: `hooks/b.sh`, `Makefile`, `tests/b.sh`
 CONTRACT
 NSOUT=$(cd "$NS" && bash "$LINT" plan.md contract.md 2>&1) && NSRC=0 || NSRC=$?
-if [ "$NSRC" -eq 0 ] && ! printf '%s\n' "$NSOUT" | grep -q 'no backticked paths'; then
+if [ "$NSRC" -eq 0 ] && ! printf '%s\n' "$NSOUT" | grepq -q 'no backticked paths'; then
   echo "  ✓ plan-lint.sh check 5 passes a parallel plan with no Files to touch section"
 else
   echo "  ✗ plan-lint.sh check 5 rc=$NSRC without the section: $NSOUT"; fail=$((fail+1))
 fi
 printf '# No Section Contract\n\n## File ownership\n- `devops-sre`: `hooks/a.sh`\n- `backend-developer`: `hooks/b.sh`, `Makefile`\n' > "$NS/contract-gap.md"
 NSGAP=$(cd "$NS" && bash "$LINT" plan.md contract-gap.md 2>&1) && NSGRC=0 || NSGRC=$?
-if [ "$NSGRC" -ne 0 ] && printf '%s\n' "$NSGAP" | grep -qF 'unowned file: `tests/b.sh`' \
-  && ! printf '%s\n' "$NSGAP" | grep -qF 'KIND'; then
+if [ "$NSGRC" -ne 0 ] && printf '%s\n' "$NSGAP" | grepq -qF 'unowned file: `tests/b.sh`' \
+  && ! printf '%s\n' "$NSGAP" | grepq -qF 'KIND'; then
   echo "  ✓ plan-lint.sh check 5 flags a task Files path with no owner (no section needed)"
 else
   echo "  ✗ plan-lint.sh check 5 missed an unowned task Files path rc=$NSGRC: $NSGAP"; fail=$((fail+1))
 fi
 NSB=$(cd "$NS" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null)
 NSF=$(printf '%s\n' "$NSB" | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if printf '%s\n' "$NSF" | grep -qxF -- '- hooks/b.sh' && printf '%s\n' "$NSF" | grep -qxF -- '- Makefile' \
-  && printf '%s\n' "$NSF" | grep -qxF -- '- tests/b.sh' && ! printf '%s\n' "$NSF" | grep -qF 'KIND' \
-  && ! printf '%s\n' "$NSF" | grep -qxF -- '- hooks/a.sh'; then
+if printf '%s\n' "$NSF" | grepq -qxF -- '- hooks/b.sh' && printf '%s\n' "$NSF" | grepq -qxF -- '- Makefile' \
+  && printf '%s\n' "$NSF" | grepq -qxF -- '- tests/b.sh' && ! printf '%s\n' "$NSF" | grepq -qF 'KIND' \
+  && ! printf '%s\n' "$NSF" | grepq -qxF -- '- hooks/a.sh'; then
   echo "  ✓ --brief Files forbidden is the other tasks' Files when the plan has no Files to touch section"
 else
   echo "  ✗ --brief Files forbidden without the section: $NSF"; fail=$((fail+1))
@@ -4503,7 +4577,7 @@ IGN_WO=$(cd "$NS/without" && bash "$LINT" plan.md contract.md 2>&1; echo "rc=$?"
 IGN_BW=$(cd "$NS/with" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
 IGN_BWO=$(cd "$NS/without" && bash "$LINT" --brief 1 plan.md contract.md 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
 if [ "$IGN_W" = "$IGN_WO" ] && [ -n "$IGN_BW" ] && [ "$IGN_BW" = "$IGN_BWO" ] \
-  && ! printf '%s\n' "$IGN_W$IGN_BW" | grep -qF 'ghost'; then
+  && ! printf '%s\n' "$IGN_W$IGN_BW" | grepq -qF 'ghost'; then
   echo "  ✓ a leftover Files to touch section is ignored (check 5 and --brief Files forbidden unchanged)"
 else
   echo "  ✗ the Files to touch section changed the result: with=[$IGN_W] without=[$IGN_WO] brief=[$IGN_BW] vs [$IGN_BWO]"; fail=$((fail+1))
@@ -4538,7 +4612,7 @@ PLAN
 printf '# C\n\n## File ownership\n- `devops-sre`: `hooks/a.sh`\n- `backend-developer`: `hooks/b.sh`\n' > "$NS/blank-contract.md"
 BLK=$(bash "$LINT" "$NS/blank-plan.md" "$NS/blank-contract.md" 2>&1) && BLKRC=0 || BLKRC=$?
 BLKF=$(bash "$LINT" --brief 2 "$NS/blank-plan.md" "$NS/blank-contract.md" 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if [ "$BLKRC" -eq 0 ] && ! printf '%s\n' "$BLK$BLKF" | grep -qF 'prose-only'; then
+if [ "$BLKRC" -eq 0 ] && ! printf '%s\n' "$BLK$BLKF" | grepq -qF 'prose-only'; then
   echo "  ✓ a Files continuation stops at a blank line (check 5 and Files forbidden ignore the prose after it)"
 else
   echo "  ✗ Files continuation ran past a blank line rc=$BLKRC: $BLK / $BLKF"; fail=$((fail+1))
@@ -4547,7 +4621,7 @@ fi
 # Check 5 keeps a backticked dotless name (CODEOWNERS) as a path, like the old section reader.
 sed 's|`hooks/b.sh`$|`hooks/b.sh`, `CODEOWNERS`|' "$NS/blank-plan.md" > "$NS/dotless-plan.md"
 DOT=$(bash "$LINT" "$NS/dotless-plan.md" "$NS/blank-contract.md" 2>&1) && DOTRC=0 || DOTRC=$?
-if [ "$DOTRC" -ne 0 ] && printf '%s\n' "$DOT" | grep -qF 'unowned file: `CODEOWNERS`'; then
+if [ "$DOTRC" -ne 0 ] && printf '%s\n' "$DOT" | grepq -qF 'unowned file: `CODEOWNERS`'; then
   echo "  ✓ check 5 counts a backticked dotless name as a path (unowned CODEOWNERS flagged)"
 else
   echo "  ✗ check 5 dropped a backticked dotless name rc=$DOTRC: $DOT"; fail=$((fail+1))
@@ -4582,10 +4656,10 @@ printf '# C\n\n## File ownership\n- `devops-sre`: `src/a.sh`, `CODEOWNERS`\n- `b
 ASD=$(bash "$LINT" "$NS/aside-plan.md" "$NS/aside-contract.md" 2>&1) && ASDRC=0 || ASDRC=$?
 ASF1=$(bash "$LINT" --brief 1 "$NS/aside-plan.md" "$NS/aside-contract.md" 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
 ASF2=$(bash "$LINT" --brief 2 "$NS/aside-plan.md" "$NS/aside-contract.md" 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if [ "$ASDRC" -eq 0 ] && ! printf '%s\n' "$ASD" | grep -q 'unowned' \
-  && printf '%s\n' "$ASF1" | grep -qxF -- '- src/b.sh' && printf '%s\n' "$ASF1" | grep -qxF -- '- Makefile' \
-  && ! printf '%s\n' "$ASF1" | grep -q 'v2\.147\.0\|KIND\|FLAG=1\|--all' \
-  && printf '%s\n' "$ASF2" | grep -qxF -- '- CODEOWNERS' && printf '%s\n' "$ASF2" | grep -qxF -- '- src/a.sh'; then
+if [ "$ASDRC" -eq 0 ] && ! printf '%s\n' "$ASD" | grepq -q 'unowned' \
+  && printf '%s\n' "$ASF1" | grepq -qxF -- '- src/b.sh' && printf '%s\n' "$ASF1" | grepq -qxF -- '- Makefile' \
+  && ! printf '%s\n' "$ASF1" | grepq -q 'v2\.147\.0\|KIND\|FLAG=1\|--all' \
+  && printf '%s\n' "$ASF2" | grepq -qxF -- '- CODEOWNERS' && printf '%s\n' "$ASF2" | grepq -qxF -- '- src/a.sh'; then
   echo "  ✓ check 5 and Files forbidden agree: a dash aside adds no path, a backticked dotless name in the list does"
 else
   echo "  ✗ check 5 / Files forbidden read a dash aside or dropped a dotless path rc=$ASDRC: $ASD / [$ASF1] / [$ASF2]"; fail=$((fail+1))
@@ -4638,21 +4712,13 @@ printf '# C\n\n## File ownership\n- `devops-sre`: `src/a.sh`, `CODEOWNERS`\n- `b
 WRP=$(bash "$LINT" "$NS/wrap-plan.md" "$NS/wrap-contract.md" 2>&1) && WRPRC=0 || WRPRC=$?
 WRF1=$(bash "$LINT" --brief 1 "$NS/wrap-plan.md" "$NS/wrap-contract.md" 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
 WRF2=$(bash "$LINT" --brief 2 "$NS/wrap-plan.md" "$NS/wrap-contract.md" 2>/dev/null | awk '/^## Files forbidden/{f=1;next} /^## /{f=0} f')
-if [ "$WRPRC" -eq 0 ] && ! printf '%s\n' "$WRP" | grep -q 'unowned' \
-  && printf '%s\n' "$WRF1" | grep -qxF -- '- src/b.sh' && printf '%s\n' "$WRF1" | grep -qxF -- '- c.sh' \
-  && printf '%s\n' "$WRF1" | grep -qxF -- '- d.sh' \
-  && printf '%s\n' "$WRF2" | grep -qxF -- '- src/a.sh' && printf '%s\n' "$WRF2" | grep -qxF -- '- CODEOWNERS' \
-  && ! printf '%s\n' "$WRP$WRF1$WRF2" | grep -q 'KIND\|docs/en\.md\|docs/open\.md\|docs/note-only\.md\|docs/after-aside\.md'; then
+if [ "$WRPRC" -eq 0 ] && ! printf '%s\n' "$WRP" | grepq -q 'unowned' \
+  && printf '%s\n' "$WRF1" | grepq -qxF -- '- src/b.sh' && printf '%s\n' "$WRF1" | grepq -qxF -- '- c.sh' \
+  && printf '%s\n' "$WRF1" | grepq -qxF -- '- d.sh' \
+  && printf '%s\n' "$WRF2" | grepq -qxF -- '- src/a.sh' && printf '%s\n' "$WRF2" | grepq -qxF -- '- CODEOWNERS' \
+  && ! printf '%s\n' "$WRP$WRF1$WRF2" | grepq -q 'KIND\|docs/en\.md\|docs/open\.md\|docs/note-only\.md\|docs/after-aside\.md'; then
   echo "  ✓ every line cuts its aside (en dash, opening dash, continuation, wrapped) and a note companion is not forbidden"
 else
   echo "  ✗ an aside or a note leaked a path rc=$WRPRC: $WRP / [$WRF1] / [$WRF2]"; fail=$((fail+1))
 fi
 rm -rf "$NS"
-
-if [ "$fail" -eq 0 ]; then
-  echo "  ✓ pass"
-  exit 0
-else
-  echo "  ✗ fail ($fail)"
-  exit 1
-fi
