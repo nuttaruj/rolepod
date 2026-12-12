@@ -36,6 +36,8 @@ if [[ ! "$mode" =~ ^(lite|standard|full)$ ]]; then
   if [ -n "$CLI" ] && type rolepod_session_profile_load >/dev/null 2>&1; then
     rolepod_session_profile_load "${ROLEPOD_HOOK_INPUT:-}" "$CLI"
     mode=$ROLEPOD_SESSION_MODE source=$ROLEPOD_SESSION_SOURCE
+    # No stored profile → its `local` is a placeholder: --surface resolves below.
+    if [ "${ROLEPOD_PROFILE_FOUND:-1}" = 0 ]; then unset ROLEPOD_SESSION_SURFACE; fi
   fi
 fi
 out=""

@@ -45,7 +45,7 @@ INPUT=$(cat 2>/dev/null || echo '{}')
 SESSION_STATE="$(dirname "$0")/lib/session_state.py"
 [ -f "$SESSION_STATE" ] || exit 0
 # Surface (the session profile): off → silent; cloud → no context-check note,
-# and no route nudge on a host envelope (a prompt that opens with a <tag>:
+# and no route nudge on a host envelope (a prompt that is one <tag>…</tag> element:
 # a wake, a relay, a task notification) — only on a person's own words.
 SURFACE=local
 if [ -f "$(dirname "$0")/lib/session-mode.sh" ]; then
@@ -110,8 +110,12 @@ fi
 # text (fallback to the Stop hook in session-lifecycle.sh), so the log fills
 # itself — the manual append was measured at 0 lines in every product repo.
 ROUTE_MSG=""
-if [ "$SURFACE" = cloud ] && [[ "$INPUT" =~ \"prompt\"[[:space:]]*:[[:space:]]*\"[[:space:]]*(<|\\u003[cC])[A-Za-z] ]]; then
-  ROUTE=-   # a host envelope, not a person's commission
+# Host envelope = the whole prompt is one element: it opens with <name …> (after
+# blanks or escaped newlines) and ends with </name>. `<div> fix this` is a person.
+_env_open='"prompt"[[:space:]]*:[[:space:]]*"([[:space:]]|\\[nrt])*(<|\\u003[cC])([a-z][a-z0-9_-]*)([[:space:]]|>|\\u003[eE]|\\[nrt])'
+if [ "$SURFACE" = cloud ] && [[ "$INPUT" =~ $_env_open ]]; then
+  _env_close='(<|\\u003[cC])\\?/'"${BASH_REMATCH[3]}"'(>|\\u003[eE])([[:space:]]|\\[nrt])*"'
+  if [[ "$INPUT" =~ $_env_close ]]; then ROUTE=-; fi   # a host envelope, not a person's commission
 fi
 if [ "$ROUTE" = "stale" ]; then
   # Full ladder once per session, then a one-line reminder (v2.209). No session id = no throttle = full text.

@@ -33,9 +33,12 @@ print(d.get("source", ""))' 2>/dev/null || printf '%s\n' "$PWD")
 rolepod_session_id_from_input "$INPUT"
 SESSION_ID=$ROLEPOD_SESSION_ID
 export ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID
-# Started outside a git repo with ROLEPOD_PROJECT_ROOT already set → that root is
-# the project (a hosted session often starts above its clone); else the cwd.
-if [ -z "${ROLEPOD_PROJECT_ROOT:-}" ] || rolepod_git_root "$CWD" >/dev/null; then
+# A cloud host (CLAUDE_CODE_REMOTE=true or ROLEPOD_SURFACE=cloud) started outside a
+# git repo with ROLEPOD_PROJECT_ROOT already set → that root is the project (a hosted
+# session often starts above its clone). Everywhere else the cwd, as before.
+_rp_cloud=0
+{ [ "${CLAUDE_CODE_REMOTE:-}" = true ] || [ "${ROLEPOD_SURFACE:-}" = cloud ]; } && _rp_cloud=1
+if [ "$_rp_cloud" = 0 ] || [ -z "${ROLEPOD_PROJECT_ROOT:-}" ] || rolepod_git_root "$CWD" >/dev/null; then
   ROLEPOD_PROJECT_ROOT="$CWD"
 fi
 export ROLEPOD_PROJECT_ROOT
