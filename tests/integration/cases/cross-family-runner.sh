@@ -28,10 +28,45 @@ RAN_SECTIONS=0
 # it, with its own FIX (sandbox repo, HOME, stubs, sleep log, job dirs), its
 # output in $XFR_OUT/g-<n>.out and "<fails> <ran> <total>" in g-<n>.n. The
 # parent prints the outputs in group order, sums the counts and prints the
-# result. A section must not read another section's state (it passes alone
-# under ROLEPOD_CASE); one that needs state from another runs after it, in the
-# same group. Balanced by the per-section seconds (the slowest, poll interval,
-# ~13 s, is the floor).
+# result. No section may depend on another's state: section() resets the pool
+# to the base, the opencode / cursor model files and the stub env before each
+# one, so any section passes alone under ROLEPOD_CASE and in any group. Balanced
+# by the per-section seconds (the slowest, poll interval, ~13 s, is the floor).
+# The table is positional (a section's place in the file): adding or moving a
+# section shifts it, which the parent catches (ran != total fails the run); an
+# unlisted position falls to group 8.
+# xfr_teardown <root>: a detached job runs in its own process group (set -m +
+# nohup) and outlives a TERM to the child, so before a sandbox is removed every
+# job group under <root>, and the recorded stub grandchildren, are killed.
+xfr_teardown() {
+  local f p n=0
+  for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
+    [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    kill -TERM -- "-$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null
+  done
+  for f in "$1"/*/grandchild.* "$1"/grandchild.*; do
+    [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    kill -KILL "$p" 2>/dev/null
+  done
+  while [ $n -lt 30 ]; do   # the runner's TERM trap stops its member, then exits (≤ ~1.5 s)
+    p=""
+    for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
+      [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
+      case "$p" in ''|*[!0-9]*) p=""; continue ;; esac
+      kill -0 "$p" 2>/dev/null && break
+      p=""
+    done
+    [ -z "$p" ] && break
+    n=$((n+1)); sleep 0.1
+  done
+  for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
+    [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    kill -KILL -- "-$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null
+  done
+}
 XFR_GROUPS=8
 xfr_group_of() { # $1 = the section's 1-based position in the file
   case "$1" in
@@ -49,11 +84,19 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${XFR_GROUP:-}" ]; then
   XFR_OUT=$(mktemp -d "${TMPDIR:-/tmp}/rolepod-xfam-out.XXXXXX")
   [ -n "$XFR_OUT" ] && [ -d "$XFR_OUT" ] || { echo "cross-family-runner: mktemp -d failed" >&2; exit 1; }
   xfr_pids=""
-  xfr_cleanup() { # kill every child, wait for it (its own trap removes its sandbox), drop the output dir
-    local p
+  xfr_cleanup() { # TERM every live child, give it a bounded time (a foreground command defers its trap), KILL the rest, tear down what a killed child left, drop the output dir (each child's sandbox lives in it)
+    local p n=0 live
     for p in $xfr_pids; do kill "$p" 2>/dev/null || true; done
+    while [ $n -lt 60 ]; do
+      live=""
+      for p in $xfr_pids; do kill -0 "$p" 2>/dev/null && live=1; done
+      [ -z "$live" ] && break
+      n=$((n+1)); sleep 0.1
+    done
+    for p in $xfr_pids; do kill -KILL "$p" 2>/dev/null || true; done
     for p in $xfr_pids; do wait "$p" 2>/dev/null || true; done
     xfr_pids=""
+    for p in "$XFR_OUT"/rolepod-xfam-test.*; do [ -d "$p" ] && xfr_teardown "$p"; done
     rm -rf "$XFR_OUT"
   }
   trap 'xfr_cleanup' EXIT
@@ -65,6 +108,7 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${XFR_GROUP:-}" ]; then
     xfr_pids="$xfr_pids $!"; g=$((g+1))
   done
   for p in $xfr_pids; do wait "$p" || true; done
+  xfr_pids=""   # reaped: EXIT must not signal recycled pids
   xfr_ran=0; xfr_total=0; g=1
   while [ "$g" -le "$XFR_GROUPS" ]; do
     cat "$XFR_OUT/g-$g.out"
@@ -77,6 +121,9 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${XFR_GROUP:-}" ]; then
     g=$((g+1))
   done
   echo "  · $xfr_ran of $xfr_total sections ran"
+  if [ "$xfr_total" -eq 0 ] || [ "$xfr_ran" -ne "$xfr_total" ]; then
+    echo "  ✗ $xfr_ran of $xfr_total sections ran (a section is missing from the group table or the file shape changed)"; fail=$((fail+1))
+  fi
   if [ $fail -eq 0 ]; then echo "cross-family-runner: pass"; exit 0; fi
   echo "cross-family-runner: $fail failure(s)"; exit 1
 fi
@@ -94,14 +141,18 @@ section() { # $1 = banner title; prints the banner itself (one copy of the
     return 1
   fi
   RAN_SECTIONS=$((RAN_SECTIONS+1))
-  # a section starts from a clean env, never from what an earlier one in its
-  # group (or ROLEPOD_CASE regex) left behind
+  # a section starts from a clean env and the base pool, never from what an
+  # earlier one in its group (or ROLEPOD_CASE regex) left behind
   unset OPENCODE_CONFIG_CONTENT XFAM_STAMP OC_HELP CURSOR_RAN OPENCODE_RAN CODEX_RAN KIND_HINT
+  restorepool; rm -f "$HOME/.config/opencode/opencode.json" "$HOME/.cursor/cli-config.json"
   return 0
 }
 
-FIX="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-xfam-test.XXXXXX")"
-trap 'rm -rf "$FIX"' EXIT
+# a child's sandbox lives in the parent's output dir (its rm covers a SIGKILLed child);
+# TMPDIR points inside it, so the runner's own mktemp dirs never reach the outer one
+FIX="$(mktemp -d "${XFR_OUT:-${TMPDIR:-/tmp}}/rolepod-xfam-test.XXXXXX")"
+mkdir -p "$FIX/tmp"; export TMPDIR="$FIX/tmp"
+trap 'xfr_teardown "$FIX"; rm -rf "$FIX"' EXIT
 trap 'exit 143' TERM   # the EXIT trap does not run on a bare TERM in bash 3.2
 trap 'exit 130' INT
 export HOME="$FIX/home"; mkdir -p "$HOME" "$HOME/.rolepod"
@@ -783,7 +834,6 @@ release_slow
 cd "$REPO"
 fi
 if section "cross-family: provenance / oversized diff"; then
-restorepool   # the base pool, never the one-member pool a section before it in the same group left
 check "review preamble keeps the Scope list and VERDICT line and asks for no label" "grep -q 'a Scope list' '$RUNNER' && grep -q 'VERDICT: APPROVED' '$RUNNER' && ! grep -qE 'TRACED|SUSPECTED|INTRODUCED|EXPOSED|ADJACENT' '$RUNNER'"
 SZ="$FIX/size"; mkdir -p "$SZ/.rolepod"; printf 'brief\n' > "$SZ/brief.md"
 ( cd "$SZ" && git init -q . && git config user.email t@t && git config user.name t && printf 'a\n' > f.txt && git add f.txt && git commit -qm init )
@@ -1012,7 +1062,7 @@ for _d in "$REPO_DIR/plugins/rolepod/skills/cross-family/scripts" "$REPO_DIR/plu
   else echo "  ✗ $_n: runner or pool reader missing in the shipped tree"; fail=$((fail+1)); continue; fi
   names=$(bash "$_d/cross-family.sh" --pool-names --lead claude 2>/dev/null | tr '\n' ' ')
   check "$_n shipped runner, reader present: the setting drives the pool (agy codex)" "[ \"$names\" = 'agy codex ' ]"
-  _c=$(mktemp -d); cp "$_d/cross-family.sh" "$_c/cross-family.sh"          # the reader file is missing
+  _c=$(mktemp -d "$FIX/c.XXXXXX"); cp "$_d/cross-family.sh" "$_c/cross-family.sh"          # the reader file is missing
   names=$(bash "$_c/cross-family.sh" --pool-names --lead claude 2>/dev/null | tr '\n' ' ')
   : > "$LOG"; rc=0; out=$(bash "$_c/cross-family.sh" --kind review --brief brief.md --lead claude 2>&1) || rc=$?
   check "$_n shipped runner, reader missing: pool OFF (exit 5), no member called, one reinstall notice, no path named" \
