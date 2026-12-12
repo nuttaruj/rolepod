@@ -33,6 +33,8 @@ home=$(mktemp -d); briefs=$(mktemp); trap 'rm -rf "$home" "$briefs"' EXIT
 # session-start therefore always measures the default mode (lite); --mode only reaches plan-lint.
 scratch="$home/proj"; mkdir -p "$scratch"
 export GIT_CONFIG_NOSYSTEM=1
+# The baseline is the local surface: a cloud host (CLAUDE_CODE_REMOTE=true) or ROLEPOD_SURFACE would add the Surface text.
+unset CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
 HOME="$home" git -C "$scratch" init -q
 HOME="$home" git -C "$scratch" symbolic-ref HEAD refs/heads/main
 HOME="$home" git -C "$scratch" -c user.name=measure -c user.email=measure@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "measure fixture"

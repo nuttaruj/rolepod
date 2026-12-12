@@ -35,15 +35,30 @@ printf '{"workflow":{"mode":"standard"}}' > "$pf/proj/.rolepod/config.json"
 inst="$pf/inst"
 for s in using-rolepod; do
   mkdir -p "$inst/plugins/rolepod/skills/$s/scripts"
-  cp "$ROOT/core/skills/$s/scripts/"*.sh "$ROOT/hooks/lib/session-mode.sh" "$ROOT/hooks/lib/rolepod_config.py" "$inst/plugins/rolepod/skills/$s/scripts/"
+  cp "$ROOT/core/skills/$s/scripts/"*.sh "$ROOT/hooks/lib/session-mode.sh" "$ROOT/hooks/lib/surface.sh" "$ROOT/hooks/lib/rolepod_config.py" "$inst/plugins/rolepod/skills/$s/scripts/"
 done
-penv() { ( cd "$pf/proj" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SOURCE -u ROLEPOD_SESSION_CLI -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID HOME="$pf/home" "$@" 2>/dev/null ) || true; }
+penv() { ( cd "$pf/proj" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SOURCE -u ROLEPOD_SESSION_CLI -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_REMOTE -u ROLEPOD_SURFACE -u ROLEPOD_SESSION_SURFACE HOME="$pf/home" "$@" 2>/dev/null ) || true; }
 ERR=
 OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-R1 bash "$WORKFLOW" --source);  check "workflow-mode: CLAUDE_CODE_SESSION_ID profile wins over config" "full (global)" 0
 OUT=$(penv CODEX_THREAD_ID=thr-R2 bash "$WORKFLOW" --source);          check "workflow-mode: CODEX_THREAD_ID profile wins over config" "lite (project)" 0
 OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-none bash "$WORKFLOW" --source); check "workflow-mode: no profile -> config" "standard (project)" 0
 OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-R1 bash "$inst/plugins/rolepod/skills/using-rolepod/scripts/workflow-mode.sh" --source)
 check "workflow-mode installed layout: profile wins" "full (global)" 0
+
+# --surface: the Lead's Bash has no ROLEPOD_SESSION_SURFACE; the captured profile's
+# 3rd line answers, else surface.sh resolves it (env, config, CLAUDE_CODE_REMOTE).
+printf 'standard\nglobal\ncloud\n' > "$pf/home/.rolepod/session-profiles/claude/sess-S1.mode"
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-S1 bash "$WORKFLOW" --surface);                 check "--surface: profile 3rd line wins" "cloud" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-S1 CLAUDE_CODE_REMOTE=false ROLEPOD_SURFACE=off bash "$WORKFLOW" --surface); check "--surface: profile beats env and host" "cloud" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-R1 bash "$WORKFLOW" --surface);                 check "--surface: legacy 2-line profile reads local" "local" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-none bash "$WORKFLOW" --surface);               check "--surface: no profile, no signal -> local" "local" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-none CLAUDE_CODE_REMOTE=true bash "$WORKFLOW" --surface); check "--surface: no profile + CLAUDE_CODE_REMOTE=true -> cloud" "cloud" 0
+OUT=$(penv ROLEPOD_SESSION_MODE=full ROLEPOD_SURFACE=off bash "$WORKFLOW" --surface);  check "--surface: carried mode env, no surface env -> resolves ROLEPOD_SURFACE" "off" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-S1 bash "$inst/plugins/rolepod/skills/using-rolepod/scripts/workflow-mode.sh" --surface)
+check "--surface installed layout: profile wins" "cloud" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-none CLAUDE_CODE_REMOTE=true bash "$inst/plugins/rolepod/skills/using-rolepod/scripts/workflow-mode.sh" --surface)
+check "--surface installed layout: no profile + remote -> cloud" "cloud" 0
+OUT=$(penv CLAUDE_CODE_SESSION_ID=sess-R1 bash "$WORKFLOW" --source);                  check "--source output unchanged" "full (global)" 0
 
 if [ "$fail" -eq 0 ]; then
   echo "  ✓ pass"
