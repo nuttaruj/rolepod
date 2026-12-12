@@ -104,7 +104,7 @@ reviewer	skills/adversarial-review/SKILL.md	6691
 reviewer	skills/review-code/SKILL.md	11437
 reviewer	skills/review-security/SKILL.md	8053
 scout	agents/rolepod-scout.md	6689
-note	lead	session-path	74837	test strategy: lint before tests, integration over unit per part, E2E for money / users / data, 10-minute PR lanes, flake quarantine, post-deploy smoke + rollback; host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules; the clean lens question; parity tests leave with the old shape
+note	lead	session-path	75466	test strategy: lint before tests, integration over unit per part, E2E for money / users / data, 10-minute PR lanes, flake quarantine, post-deploy smoke + rollback; host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules; the clean lens question; parity tests leave with the old shape; cloud surface: host-sessions pointer, caller-runs review, finish and context lines
 note	lead	skills/finish-work/references/ci-triage.md	4316	10-minute PR lanes; flake quarantine now, fix within a week
 note	lead	skills/finish-work/templates/release-checklist.md	1548	post-deploy smoke line
 note	lead	skills/write-spec/templates/spec-template.md	2825	critical-path E2E defined as money, users or data
@@ -124,17 +124,19 @@ note	owner	skills/debug-issue/references/flake-triage.md	1210	a longer timeout i
 note	lead	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
 note	owner	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
 note	owner	skills/simplify-code/SKILL.md	8191	rule-guarding comment and wide state rows
-note	lead	skills/convening-code-review/SKILL.md	12458	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule; cloud surface NOT RUN record
-note	lead	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
-note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause
-note	lead	skills/using-rolepod/references/model-tiers.md	9448	team-host peer agent first in the portable role dispatch; host thread
-note	lead	standing	19238	using-rolepod team-host fallback; host thread; workflow.review = pr clause
-note	owner	code-writer-own	25446	lint and typecheck before tests; getter / setter evidence-after; one integration test per seam; implement-plan own-branch commit rule; workflow.review = pr clause; ten test-writing rules with exceptions in test-quality
-note	owner	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
-note	review-round	lite-r4-round1	52652	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; test-writing rules; cloud surface NOT RUN record
-note	review-round	standard-r4-round1	80802	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact; test-writing rules; cloud surface NOT RUN record
+note	lead	skills/convening-code-review/SKILL.md	12542	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule; cloud surface NOT RUN record; cloud: REVIEW NEEDED is the main path
+note	lead	skills/implement-plan/SKILL.md	9763	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause; cloud: Review: caller runs is the default
+note	lead	skills/using-rolepod/SKILL.md	9475	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause; cloud: host-sessions pointer
+note	lead	skills/using-rolepod/references/model-tiers.md	9557	team-host peer agent first in the portable role dispatch; host thread; cloud: no small model
+note	lead	standing	19370	using-rolepod team-host fallback; host thread; workflow.review = pr clause; cloud surface: host-sessions pointer, caller-runs review, finish and context lines
+note	owner	code-writer-own	25489	lint and typecheck before tests; getter / setter evidence-after; one integration test per seam; implement-plan own-branch commit rule; workflow.review = pr clause; ten test-writing rules with exceptions in test-quality; cloud surface: host-sessions pointer, caller-runs review, finish and context lines
+note	owner	skills/implement-plan/SKILL.md	9763	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause; cloud: Review: caller runs is the default
+note	review-round	lite-r4-round1	52736	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; test-writing rules; cloud surface NOT RUN record; cloud surface: host-sessions pointer, caller-runs review, finish and context lines
+note	review-round	standard-r4-round1	80886	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact; test-writing rules; cloud surface NOT RUN record; cloud surface: host-sessions pointer, caller-runs review, finish and context lines
 note	lead	skills/coordinating-parallel-tracks/SKILL.md	9128	host thread worktree and plan-file rule
-note	lead	skills/finish-work/SKILL.md	14477	workflow.review = pr rule, menu clause and the review-now offer
-note	lead	skills/orchestrating-plans/SKILL.md	10774	workflow.review = pr: no track-end or final branch round
+note	lead	skills/finish-work/SKILL.md	14712	workflow.review = pr rule, menu clause and the review-now offer; cloud: finish per project rules, no-GitHub finish, deliver before the turn ends
+note	lead	skills/orchestrating-plans/SKILL.md	10988	workflow.review = pr: no track-end or final branch round; cloud: Review: caller runs in briefs; REVIEW NEEDED row
 note	lead	skills/using-rolepod/references/session-mode.md	1493	how to set workflow.review
 note	lead	skills/cross-family/SKILL.md	9212	cloud surface: cross-family unavailable, not off; no setup offer
+note	lead	skills/manage-context/SKILL.md	10532	cloud: host compacts, no compact offer
+note	lead	skills/using-rolepod/references/host-sessions.md	2751	new: cloud host roles, thread brief, one helper level, in-task review, finish

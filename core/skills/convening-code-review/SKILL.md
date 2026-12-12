@@ -51,7 +51,7 @@ Done when: each reviewer named with its lens or role.
 - ≤ 20 tool calls per lens, ≤ 40 for `lens: security` and the adversarial pass; the security lens also gets the result of the repo's own security scanner (audit, secret scan, security lint) on the changed files and the project's stated security rules, quoted as its checklist — none present → none added, never invent one.
 - `rolepod-reviewer` → one fresh context per lens; else a default sub-agent per lens, given its lens and `review-code` if present; portable dispatch → `using-rolepod/references/model-tiers.md`, no file → the native role or a fresh child given the role's text.
 - The fixes wait for every report: dispatch the whole set in ONE message.
-- Cannot dispatch a reviewer → return the diff unreviewed to your caller, naming the set: `REVIEW NEEDED: <set>`.
+- Cannot dispatch a reviewer → return the diff unreviewed to your caller, naming the set: `REVIEW NEEDED: <set>`. On cloud that is the main path: the Lead runs the round on the owner's frozen diff.
 - A team host, where a peer agent holds the review function → sending it the brief with the frozen diff file or the pull request is the dispatch; its report closes the round like any reviewer's.
 - A host whose agents open threads of themselves → a review never goes to a thread of the writer's own agent: it shares the writer's memory and is no independent reviewer.
 - A Lead with no agents: Lite → walk both axes yourself (`review-code` if present), noting the lost independence; Standard / Full → blocked unless the user waives it. The Lead's own walk is never an independent reviewer; strength routing never removes a required axis; the user forbids agents → surface the conflict.

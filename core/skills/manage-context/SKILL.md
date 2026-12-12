@@ -37,6 +37,8 @@ Done when: every matching mode is picked, in table order.
 
 A quota limit cannot be trimmed away — skip the trim (no compact, no compact offer) even when the context is heavy too: checkpoint what the gates allow, write the uncommitted state into the brief, switch.
 
+`Surface: cloud` in the profile line → the host compacts: no compact and no compact offer; heavy context → checkpoint (commit, handoff brief) and continue.
+
 Heavy context → compact with your CLI's command (Claude `/compact <focus>`; other CLIs → `references/cli-fallbacks.md` (context commands by CLI); no reference → write the handoff brief below and start a fresh session). Still heavy → hand off; do not compact twice in a row.
 - `/clear` is not a trim: it starts a fresh session, and runs only after the handoff brief is written, or when no work is left to carry.
 - `/rewind` is not a trim: it undoes recent work, and runs only when that path itself is wrong — never to free context.

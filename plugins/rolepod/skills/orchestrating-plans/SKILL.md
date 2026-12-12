@@ -45,6 +45,7 @@ The plan's **Owner:** line wins:
 - A `rolepod-reviewer` `lens: security` dispatch outside a review round binds to Standard / Full.
 - One fresh owner per task; a reused one carries Task N's naming into Task N+1.
 - A worktree from `ticket.sh start` gets the gitignored files the repo-root `.worktreeinclude` lists; any other gitignored file the Command needs → the brief says how it gets in, or the owner runs on main.
+- `Surface: cloud` in the profile line → each brief adds `Review: caller runs`: a helper cannot start its own reviewers.
 - Dispatched → `ticket.sh log <plan> <N> --start` per task.
 
 Done when: every ready task is dispatched, independent ones in ONE message.
@@ -57,7 +58,7 @@ Read the status, the first word of the decision brief:
 - `PARTIAL` → review the done slice, redispatch the remainder narrowed, fresh context; never merge an unreviewed partial into the next task.
 - `BLOCKED` → change one variable: more context, a stronger tier, a smaller scope, or back to `write-plan`; never redispatch unchanged.
 - The same spec section tripping two tasks → the spec is the suspect: pause those tasks, amend it through `write-spec`, re-brief the slice.
-- An unreviewed diff → `convening-code-review` on it before you integrate; its findings go back to that owner as one fix brief.
+- An unreviewed diff, or `REVIEW NEEDED: <set>` (the main path on cloud) → `convening-code-review` with that set on the returned diff file and H1 before you integrate; its findings go back to that owner as one fix brief.
 - Any other first word, or a question → answer it or ask for the status, then redispatch.
 
 Validate the receipt from its Decision brief (open the rest only when a concern points there), then spot-check ONE claim: the Proof when the task names one, else the riskiest claim in the receipt, checked with one cheap command — never a second review of the diff; it fails → the exact discrepancy back to the owner, no commit.
