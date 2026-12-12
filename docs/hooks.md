@@ -51,11 +51,11 @@ A cell that is not listed as `deny` is a warning in that mode. A `silent` cell p
 |---|---|---|---|
 | `always-on-loader.sh` | full core | `always-on-core-cloud.md` | nothing |
 | `workflow-tier-nudge.sh` gates 12-14 | deny | warn | deny |
-| `claim-verify-nudge.sh` | as below | no context-check note; no route nudge on a prompt that opens with a `<tag>` (a host message) | silent |
+| `claim-verify-nudge.sh` | as below | no context-check note; no route nudge on a prompt that is one `<name …>…</name>` element (a host message) | silent |
 | `gate-reminder.sh`, `fix-loop-breaker.sh` | as below | as below | silent |
 | commit gates, write scope, worktree guard | as below | as below | as below |
 
-A cloud session started outside a git repo with no project `surface` stores its profile as `pending`; the first hook that loads it inside a repo reads that repo's `mode` once and stores it. A preset `ROLEPOD_PROJECT_ROOT` is kept when the start directory is outside a repo.
+A cloud session started outside a git repo with no project config stores its profile as `pending`; the first hook that loads it inside a repo reads that repo's `workflow.mode` and `surface` once and stores them (the always-on text from the start stays). On a cloud host (`CLAUDE_CODE_REMOTE=true` or `ROLEPOD_SURFACE=cloud`) a preset `ROLEPOD_PROJECT_ROOT` is kept when the start directory is outside a repo; a local session uses the start directory, as before.
 
 ### Group B — warnings that never block
 
@@ -196,7 +196,7 @@ A bare Workflow `agent()` and a general-purpose Agent-tool sub-agent carry no ro
 
 - **Route nudge (v2.98.0)** — a commission-shaped prompt while the newest `phase: route` line predates the previous prompt → one `⟂ route:` line asking for a tier line (`Route: R<n> → <skill> …`) before the first edit (full text on the first nudge of a session, a one-line reminder after). A question-shaped prompt and a harness background-task notification (`<task-notification>`) are not commissions and never get it. Incident: 199 requests, 0 router invocations in one project.
 - **Auto-resume (v2.100.0)** — the harness's "continue from where you left off" prompt is a resume, not a user decision: a turn that ended at a question is restated, never continued into new scope.
-- **Surface** — `off` → silent. `cloud` → no context-bloat note (the host compacts) and no route nudge on a prompt that opens with a `<tag>` (a host message, not the user's ask).
+- **Surface** — `off` → silent. `cloud` → no context-bloat note (the host compacts) and no route nudge on a prompt that is one `<name …>…</name>` element (a host message, not the user's ask; `<div> fix this` still gets it).
 - **Context-bloat note** — the last turn's context crosses 400k tokens → one Lead-facing note (sweeps go to `rolepod:rolepod-scout`; mention `/compact` or a fresh session to the user once); re-arms only after the context drops under the line. Incident: a 12-day session re-read 350-900k tokens every turn.
 - **Bypass** — none (advisory, on in every mode).
 

@@ -121,8 +121,8 @@ Rolepod picks a **surface** once at session start: `local`, `cloud` or `off`. A 
 
 - **Always-on text** — a short cloud core (about 1.9 KB) instead of the full one: the host's and the project's rules come first, rolepod covers code in a git repo only, and the session reads its role (coordinator, thread Lead, Lead) from the host.
 - **Hooks** — the fleet gates (`bare-fanout`, `strong-fanout`, `bare-writer`) warn instead of deny; no context-check (`/compact`) note; no route nudge on a host message. Commit gates are unchanged.
-- **Skills** — `using-rolepod` reads `references/host-sessions.md`: one helper level (the owner returns `REVIEW NEEDED`, the Lead runs the review in the task), no small model, the host compacts, specs and plans are pushed with the branch, and merge / release / deploy follow the project's rules. Without GitHub, the pushed branch is the finish.
-- **A session started outside a repo** — with no project `surface`, its profile waits and reads the repo's `.rolepod/config.json` on the first hook inside that repo.
+- **Skills** — `using-rolepod` reads `references/host-sessions.md`: one helper level (the owner returns `REVIEW NEEDED`, the Lead runs the review in the task), no small model, the host compacts, specs and plans are tracked and pushed with the branch or, when `docs/rolepod/` stays out of git, delivered through the host (the container is lost at session end), and merge / release / deploy follow the project's rules. Without GitHub, the pushed branch is the finish.
+- **A session started outside a repo** — on cloud, with no project config found at start, its profile waits; the first hook inside a repo reads that repo's `.rolepod/config.json` once (`workflow.mode` and `surface`). The always-on text loaded at start stays.
 - **`off`** — no always-on text and no reminders; the gates that guard commits still run.
 
 ### Codex CLI

@@ -38,8 +38,12 @@ Rules: <project rules that bind this work: branch, merge, release, language>
 
 ## Where work lives
 
-- The container is lost when the session ends. Specs, plans, receipts and handoffs go in the repo (`docs/rolepod/…`), committed and pushed on the work branch before the turn ends.
-- A document for people (a spec to approve, a report) → also the host's document or file output when one exists; the repo copy stays the one the skills read.
+- The container is lost when the session ends, and with it every file not pushed. Specs, plans and handoffs live under `docs/rolepod/`, which stays out of git unless the repo tracks it.
+- Before the first save, `docs-mode.sh status` (any skill's `scripts/`):
+  - `tracked` → commit them with the work and push before the turn ends.
+  - `undecided` → ask the user once: track (`docs-mode.sh track`, then the commit it prints) or keep them out of git. This replaces `write-spec`'s silent `ignore` on cloud.
+  - `ignored`, or the user says out → never commit them (the commit gate denies it). Put the approved spec and plan in the host's document or file output, or the pull request body, and the handoff in your reply; say that the repo copy is lost with the session.
+- A document for people (a spec to approve, a report) → the host's document or file output when one exists; the repo copy stays the one the skills read.
 
 ## Finish
 
