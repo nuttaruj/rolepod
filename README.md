@@ -113,7 +113,17 @@ claude plugin update rolepod@rolepod || true
 claude plugin list || true
 ```
 
-Save it once; it stays. Each new session got the latest release without editing the script (observed 2026-10-01; the docs describe a cache rebuilt about every 7 days). A session already running keeps its version — start a new one after a release. If a new session still shows the old version, edit the comment line to force a rebuild. Check it worked: in a new session, `claude plugin list` shows `rolepod@rolepod`. Cross-family members (codex, agy, cursor, opencode) are not on the cloud VM, so `cross-family` stays off there.
+Save it once; it stays. Each new session got the latest release without editing the script (observed 2026-10-01; the docs describe a cache rebuilt about every 7 days). A session already running keeps its version — start a new one after a release. If a new session still shows the old version, edit the comment line to force a rebuild. Check it worked: in a new session, `claude plugin list` shows `rolepod@rolepod`. Cross-family members (codex, agy, cursor, opencode) are not on the cloud VM, so `cross-family` reports itself unavailable there (exit 5) and the review records `NOT RUN — cloud surface`.
+
+##### What changes on a cloud session
+
+Rolepod picks a **surface** once at session start: `local`, `cloud` or `off`. A cloud session (`CLAUDE_CODE_REMOTE=true`) is `cloud` unless you set otherwise. Order: env `ROLEPOD_SURFACE` > the project's `.rolepod/config.json` `surface` > `~/.rolepod/config.json` `surface` > `CLAUDE_CODE_REMOTE=true` → `cloud` > `local`. The profile line in context then says `Surface: cloud.`
+
+- **Always-on text** — a short cloud core (about 1.9 KB) instead of the full one: the host's and the project's rules come first, rolepod covers code in a git repo only, and the session reads its role (coordinator, thread Lead, Lead) from the host.
+- **Hooks** — the fleet gates (`bare-fanout`, `strong-fanout`, `bare-writer`) warn instead of deny; no context-check (`/compact`) note; no route nudge on a host message. Commit gates are unchanged.
+- **Skills** — `using-rolepod` reads `references/host-sessions.md`: one helper level (the owner returns `REVIEW NEEDED`, the Lead runs the review in the task), no small model, the host compacts, specs and plans are tracked and pushed with the branch or, when `docs/rolepod/` stays out of git, delivered through the host (the container is lost at session end), and merge / release / deploy follow the project's rules. Without GitHub, the pushed branch is the finish.
+- **A session started outside a repo** — on cloud, with no project config found at start, its profile waits; the first hook inside a repo reads that repo's `.rolepod/config.json` once (`workflow.mode` and `surface`). The always-on text loaded at start stays.
+- **`off`** — no always-on text and no reminders; the gates that guard commits still run.
 
 ### Codex CLI
 
@@ -255,6 +265,7 @@ uninstall/reinstall leaves it alone too, and uninstall never removes the file.
 |---|---|---|---|
 | `workflow.mode` | `lite` \| `standard` \| `full` | `lite` | Machine profile; project `.rolepod/config.json` overrides. Every mode runs the hooks; the mode sets how strict each gate is (`lite` is the loosest, `full` blocks the most) from a fixed table in [docs/hooks.md](docs/hooks.md#gates-by-mode). Legacy `review`, `gates`, and `nudge` keys are ignored. |
 | `workflow.review` | `local` \| `pr` | `local` | `pr` moves the code review to the pull request; high-risk work keeps its `lens: security` review in the session. Project file overrides the machine file; env `ROLEPOD_REVIEW_AT` overrides both; read at each use. |
+| `surface` | `local` \| `cloud` \| `off` | from the host | Top-level key. Project file first, then the machine file; env `ROLEPOD_SURFACE` overrides both; without one, `CLAUDE_CODE_REMOTE=true` → `cloud`, else `local`. Read once at session start. An invalid value warns in context and is ignored. See [Claude Code cloud sessions](#claude-code-cloud-sessions-claudeaicode). |
 | `pool.cross-family` | `"on"` \| `"off"` | `"off"` | Machine only. `"off"` disables the external pool even if members are listed |
 | `pool.reviewer.review` | space-separated CLI names | (none) | Machine only. Round 1 on R3 / R4: two externals run the spec and standards lenses separately (`--lens spec`, `--lens standards`) in every mode; R2 keeps internal lenses, R1 has no review; Full R4 adds external adversarial; the security lens and specialists stay internal; a failed or weak lens falls back to the internal lens; round 2+ is internal |
 | `pool.reviewer.consult` | space-separated CLI names | (none) | Machine only. External debug consult after 2 failed local attempts |

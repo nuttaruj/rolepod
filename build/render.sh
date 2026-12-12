@@ -127,6 +127,7 @@ render_skills() {
     # canonical reader; cross-family uses it for the independent pool setting.
     # Keep hooks/lib/rolepod_config.py the only parser.
     [ "$name" = "cross-family" ] && cp "$REPO_DIR/hooks/lib/rolepod_config.py" "$skills_dst/$name/scripts/rolepod_config.py"
+    [ "$name" = "cross-family" ] && cp "$REPO_DIR/hooks/lib/surface.sh" "$skills_dst/$name/scripts/surface.sh"
     [ "$name" = "using-rolepod" ] && cp "$REPO_DIR/hooks/lib/rolepod_config.py" "$skills_dst/$name/scripts/rolepod_config.py"
     [ "$name" = "using-rolepod" ] && cp "$REPO_DIR/hooks/lib/session-mode.sh" "$skills_dst/$name/scripts/session-mode.sh"
     [ "$name" = "using-rolepod" ] && cp "$REPO_DIR/hooks/lib/surface.sh" "$skills_dst/$name/scripts/surface.sh"

@@ -56,6 +56,10 @@ leaves an existing config untouched. Context recovery
 uses visible skill text and reloads it after compaction; no permanent
 "skill loaded" marker is written.
 
+### Surface (local / cloud / off)
+
+The session also captures a surface: env `ROLEPOD_SURFACE` > project `.rolepod/config.json` `surface` > global `surface` > `CLAUDE_CODE_REMOTE=true` → `cloud` > `local`. Only Claude Code sets `CLAUDE_CODE_REMOTE` (its cloud sessions); other CLIs are `local` unless a config or the env says otherwise. On `cloud`, Claude loads the short cloud core, the fleet gates warn instead of deny, and the skills follow `using-rolepod/references/host-sessions.md`. `cross-family` reports itself unavailable on `cloud` (exit 5): the other CLIs are not on the cloud VM. Details: [hooks.md](hooks.md#surface--local-cloud-off).
+
 If a CLI does not deliver its primary bootstrap, invoke the native
 `using-rolepod` skill manually or read its installed `SKILL.md`. After context
 loss, reload the visible skill instructions before continuing.

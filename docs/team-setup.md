@@ -111,15 +111,17 @@ A thread is a second conversation of the same agent: its own context, but the ag
 - Only the main thread edits the plan. Any other thread writes its own report file only.
 - Never open more threads at once than the host allows.
 
+Exception: on a host that runs Claude Code itself with the rolepod plugin installed (a claude.ai cloud session, a project with threads), the hooks do run and (e)1 and (e)3 below do not apply. The session sees `Surface: cloud` when the host sets `CLAUDE_CODE_REMOTE=true` or a config or env sets `surface: cloud`; otherwise it is `local`. The roles then come from `skills/using-rolepod/references/host-sessions.md`: the coordinator briefs threads and never edits code; each thread is the Lead of its own branch; a thread's helpers are one level deep, so the thread Lead runs the review itself.
+
 ## (e) What is absent here
 
-1. Hook gates do not run. Nothing stops a commit or a write outside a brief. Check each pull request by reading it, and run the checks by hand.
+1. Hook gates do not run (unless the host runs Claude Code with the plugin; see (d)). Nothing stops a commit or a write outside a brief. Check each pull request by reading it, and run the checks by hand.
 2. Some skills name scripts, for example `scripts/ticket.sh` in `implement-plan`. Each path is relative to that skill's folder. Run a script only where its step says so. Every such step names a fallback for when no script runs; use it.
 3. No session-start injection exists. The function block, and the optional always-on file, are the only always-on text.
 4. The function block is the only role restriction. If your host can also limit an agent's tools, apply that limit too.
 5. Specs, plans and review reports are saved under `docs/rolepod/` in the checkout, and rolepod keeps that folder out of git unless the user chooses to track it. Agents in separate checkouts cannot see each other's copy, so the pull request or issue is the shared copy (see the closing lines of each block). The coordinator reads the plan there, never in the writer's checkout.
 6. A team whose reviewer works on pull requests sets `workflow.review` to `pr` in the project's `.rolepod/config.json`: the writer's session then runs no review lens, except `lens: security` on high-risk work.
-6. One writer per checkout: at any moment only one agent edits a given working directory. Other agents may read it. If the host has no git, run the writers one at a time.
+7. One writer per checkout: at any moment only one agent edits a given working directory. Other agents may read it. If the host has no git, run the writers one at a time.
 
 ## (f) Update
 

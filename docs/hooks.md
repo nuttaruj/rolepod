@@ -37,9 +37,25 @@ The session captures `workflow.mode` (`lite` / `standard` / `full`) once at star
 
 A cell that is not listed as `deny` is a warning in that mode. A `silent` cell prints nothing.
 
+**Cloud surface (gates 12 to 14).** On a `cloud` session these three warn instead of deny in every mode (`rolepod_gate_action` reads `ROLEPOD_SESSION_SURFACE`); the warning starts `WARNING: (cloud surface: the call runs)` and the dispatch-gate row logs `action=warn`. See [Surface](#surface--local-cloud-off).
+
 **Plan-fleet exception (gates 12 and 14).** A fan-out passes when every `agent()` leaves `model` and `agentType` unset and every prompt names a result path under `docs/rolepod/plans/` — the plan fleet of `write-plan` step 8, which runs on the Lead's model. Any `model:` or `agentType:` on any call voids the exception. The check lives only in `workflow-tier-nudge.sh`.
 
 **Per CLI.** Antigravity accepts deny responses only, so a `warn` cell is silent there (a platform limit, accepted). Cursor sends a warning as `agent_message`. opencode applies the same table in JS.
+
+### Surface — local, cloud, off
+
+`session-start.sh` resolves the surface once and stores it as the profile's third line: env `ROLEPOD_SURFACE` > project `.rolepod/config.json` `surface` > global `surface` > `CLAUDE_CODE_REMOTE=true` → `cloud` > `local` (`hooks/lib/surface.sh`). Hooks read it as `ROLEPOD_SESSION_SURFACE`; the Lead's Bash reads it with `scripts/workflow-mode.sh --surface`. An invalid value is named in the session context and ignored.
+
+| Hook | local | cloud | off |
+|---|---|---|---|
+| `always-on-loader.sh` | full core | `always-on-core-cloud.md` | nothing |
+| `workflow-tier-nudge.sh` gates 12-14 | deny | warn | deny |
+| `claim-verify-nudge.sh` | as below | no context-check note; no route nudge on a prompt that is one `<name …>…</name>` element (a host message) | silent |
+| `gate-reminder.sh`, `fix-loop-breaker.sh` | as below | as below | silent |
+| commit gates, write scope, worktree guard | as below | as below | as below |
+
+A cloud session started outside a git repo with no project config stores its profile as `pending`; the first hook that loads it inside a repo reads that repo's `workflow.mode` and `surface` once and stores them (the always-on text from the start stays). On a cloud host (`CLAUDE_CODE_REMOTE=true` or `ROLEPOD_SURFACE=cloud`) a preset `ROLEPOD_PROJECT_ROOT` is kept when the start directory is outside a repo; a local session uses the start directory, as before.
 
 ### Group B — warnings that never block
 
@@ -64,7 +80,7 @@ On in every mode, because the gates above read them: session lock and edit regis
 
 | Event | Matcher | Hooks |
 |---|---|---|
-| `SessionStart` | `startup\|resume\|clear\|compact` | `session-start.sh` (captures the profile, then runs `always-on-loader.sh`, `project-context-loader.sh` and `session-lifecycle.sh --lock`; combined context is capped at 9,500 characters, core first) |
+| `SessionStart` | `startup\|resume\|clear\|compact\|fork` | `session-start.sh` (captures the profile, then runs `always-on-loader.sh`, `project-context-loader.sh` and `session-lifecycle.sh --lock`; combined context is capped at 9,500 characters, core first) |
 | `UserPromptSubmit` | — | `claim-verify-nudge.sh` |
 | `PreToolUse` | `Edit\|Write\|MultiEdit` | `worktree-guard.sh`, `gate-reminder.sh`, `subagent-write-scope.sh` |
 | `PreToolUse` | `NotebookEdit` | `subagent-write-scope.sh` |
@@ -180,6 +196,7 @@ A bare Workflow `agent()` and a general-purpose Agent-tool sub-agent carry no ro
 
 - **Route nudge (v2.98.0)** — a commission-shaped prompt while the newest `phase: route` line predates the previous prompt → one `⟂ route:` line asking for a tier line (`Route: R<n> → <skill> …`) before the first edit (full text on the first nudge of a session, a one-line reminder after). A question-shaped prompt and a harness background-task notification (`<task-notification>`) are not commissions and never get it. Incident: 199 requests, 0 router invocations in one project.
 - **Auto-resume (v2.100.0)** — the harness's "continue from where you left off" prompt is a resume, not a user decision: a turn that ended at a question is restated, never continued into new scope.
+- **Surface** — `off` → silent. `cloud` → no context-bloat note (the host compacts) and no route nudge on a prompt that is one `<name …>…</name>` element (a host message, not the user's ask; `<div> fix this` still gets it).
 - **Context-bloat note** — the last turn's context crosses 400k tokens → one Lead-facing note (sweeps go to `rolepod:rolepod-scout`; mention `/compact` or a fresh session to the user once); re-arms only after the context drops under the line. Incident: a 12-day session re-read 350-900k tokens every turn.
 - **Bypass** — none (advisory, on in every mode).
 
@@ -199,7 +216,7 @@ A bare Workflow `agent()` and a general-purpose Agent-tool sub-agent carry no ro
 
 ### `always-on-loader.sh` — SessionStart (Claude)
 
-Emits `hooks/always-on-core.md` (route first, identity, precedence, verify-first, simplest-viable, code search, communication, risky actions, hard stops; rendered from `always-on-core.md.tmpl` + `core/fragments/`) as `additionalContext`. A Claude plugin has no other always-on surface, which is why the plugin install writes nothing into `~/.claude/CLAUDE.md`. Other CLIs load the same core natively (`AGENTS.md`, `rules/*.mdc`). Missing core file → silent.
+Emits `hooks/always-on-core.md` (route first, identity, precedence, verify-first, simplest-viable, code search, communication, risky actions, hard stops; rendered from `always-on-core.md.tmpl` + `core/fragments/`) as `additionalContext`. On a `cloud` surface it emits `hooks/always-on-core-cloud.md` instead (rendered from `always-on-core-cloud.md.tmpl` and the `cloud-*` fragments); on `off`, nothing. A Claude plugin has no other always-on surface, which is why the plugin install writes nothing into `~/.claude/CLAUDE.md`. Other CLIs load the same core natively (`AGENTS.md`, `rules/*.mdc`). Missing core file → silent.
 
 ### `test-diff-lint.sh` — helper (called by `precommit-gate.sh`)
 

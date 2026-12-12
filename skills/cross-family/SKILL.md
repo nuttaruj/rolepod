@@ -21,6 +21,7 @@ The runner is `scripts/cross-family.sh` in this skill's folder (`bash <this skil
 - Only the Lead's own CLI is excluded. The model family is recorded as information, never a filter: a member on the Lead's vendor still counts, and a member reporting no family is a FULL external pass.
 - The user asked to set up or change the pool → step 6 first.
 - The user asked for another CLI's opinion and the pool is off → say so, answer via step 5's fallback, offer step 6 once; write no file without their yes.
+- Cloud surface (`--pool` says `surface: cloud`; a run exits 5 `ROLEPOD-XFAM unavailable`) → one CLI on the host, a limit, not the user's choice: step 5's fallback, the record says `NOT RUN — cloud surface`; never offer step 6 or a pool.
 
 Done when: at least one usable member is listed, or the pool is off / empty and step 5's fallback is named.
 

@@ -22,6 +22,8 @@
 # To run the full matrix locally:
 #   ROLEPOD_INTEGRATION_MUTATE=1 bash tests/integration/run.sh install-parity
 set -euo pipefail
+# A cloud host (CLAUDE_CODE_REMOTE=true) would make cross-family report "unavailable" instead of the pool state.
+unset CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
 
 REPO_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_DIR"

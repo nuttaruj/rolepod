@@ -25,6 +25,7 @@ Skills by class:
 - cheap — a per-item verify a command or grep settles, at high effort; a judgment call stays balanced.
 - A cheap row never builds or verifies a high-risk path, and a cheap task returned rejected or `BLOCKED` twice goes balanced.
 - cheap to balanced — `write-plan` against an existing spec.
+- `Surface: cloud` in the profile line → no small model: every cheap row runs balanced (`host-sessions.md`).
 - balanced — executing a plan's logic tasks, multi-agent planning, `debug-issue` fixes, `simplify-code`, perf, UI and infra builds, `check-work`, high-risk builds, a new E2E test, the lens review and its Fix-verify re-check (`rolepod-reviewer`; a `lens: security` re-check stays strong).
 - strong — high-risk review (`rolepod-reviewer` `lens: security` / `lens: adversarial`), architecture, the ONE final branch review of a multi-track plan (`orchestrating-plans` step 6), `deepen-codebase` (explorer tier: its step 2).
 

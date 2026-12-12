@@ -59,6 +59,8 @@ Done when: every required lane is green, or with no CI its local equivalents pas
 
 `GIT_DIR=$(cd "$(git rev-parse --git-dir)" 2>/dev/null && pwd -P); GIT_COMMON=$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)`, then `git symbolic-ref -q HEAD`: the same dir → a normal repo, 3 options (merge / PR / keep open) + discard on request, no worktree cleanup; different on a named branch → 3 options + discard on request + cleanup; detached HEAD → **2 options (PR / keep open) + discard on request**, externally managed cleanup.
 
+`Surface: cloud` in the profile line → merge, release and deploy follow the project's rules (none → ask once); no GitHub or no access → the finish is the pushed branch and its head commit, reported; deliver before the turn ends (`using-rolepod/references/host-sessions.md` Finish).
+
 Done when: the menu size and the cleanup owner are known.
 
 ### 4. Finish menu
