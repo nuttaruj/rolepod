@@ -42,8 +42,10 @@ rolepod_gate_action() {
   local gate=${1:-} mode=${ROLEPOD_SESSION_MODE:-lite}
   case "$mode" in lite|standard|full) ;; *) mode=lite ;; esac
   case "$gate" in
-    private-docs|subagent-ship|cannot-wait|collision|bare-fanout|strong-fanout|bare-writer)
+    private-docs|subagent-ship|cannot-wait|collision)
       echo deny ;;
+    bare-fanout|strong-fanout|bare-writer)   # the fleet gates: a warning on the cloud surface (owner decision 2026-12-12)
+      case "${ROLEPOD_SESSION_SURFACE:-local}" in cloud) echo warn ;; *) echo deny ;; esac ;;
     scope-generic|scope-bare-workflow|scope-test-role|scope-readonly-role)
       case "$mode" in lite) echo warn ;; *) echo deny ;; esac ;;
     risk-no-test)
@@ -55,7 +57,7 @@ rolepod_gate_action() {
 }
 
 rolepod_session_profile_store() {
-  local cli=${1:-} sid=${2:-} mode=${3:-standard} source=${4:-uncaptured} surface=${5:-local} path dir tmp
+  local cli=${1:-} sid=${2:-} mode=${3:-standard} source=${4:-uncaptured} surface=${5:-local} pending=${6:-} path dir tmp
   path=$(rolepod_session_profile_path "$cli" "$sid") || return 1
   case "$mode" in lite|standard|full) ;; *) return 1 ;; esac
   case "$source" in project|global|default|uncaptured) ;; *) source=uncaptured ;; esac
@@ -63,7 +65,43 @@ rolepod_session_profile_store() {
   dir=${path%/*}
   (umask 077; mkdir -p "$dir" && chmod 700 "${dir%/*}" "$dir") 2>/dev/null || return 1
   tmp="$dir/.${sid}.$$.tmp"
-  (umask 077; printf '%s\n%s\n%s\n' "$mode" "$source" "$surface" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
+  (umask 077; printf '%s\n%s\n%s\n%s' "$mode" "$source" "$surface" "${pending:+pending
+}" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
+  return 0
+}
+
+# A cloud session that started outside a git repo stores its profile with a 4th
+# line `pending`: the mode came from the global file only. The first load whose
+# cwd (hook input, else $PWD) is inside a git repo re-reads that repo's
+# `.rolepod/config.json` once and rewrites the profile without the marker
+# (the repo has no config → the global mode stays). Still outside → stays pending.
+# rolepod_git_root <dir> → prints the nearest ancestor holding .git (the reader's
+# own test, no git spawn); returns 1 outside any repo.
+rolepod_git_root() {
+  local d=${1:-}
+  [ -n "$d" ] && d=$(cd "$d" 2>/dev/null && pwd -P) || return 1
+  while :; do
+    [ -e "$d/.git" ] && { printf '%s\n' "$d"; return 0; }
+    [ "$d" = / ] || [ -z "$d" ] && return 1
+    d=${d%/*}; [ -n "$d" ] || d=/
+  done
+}
+
+rolepod_session_profile_upgrade() {
+  local json=${1:-} cli=${2:-} sid=${3:-} mode=${4:-lite} source=${5:-uncaptured} surface=${6:-local} root reader out line
+  rolepod_session_cwd_from_input "$json"
+  root=$(rolepod_git_root "${ROLEPOD_INPUT_CWD:-$PWD}") || return 1
+  reader="${BASH_SOURCE[0]%/*}/rolepod_config.py"
+  [ -f "$reader" ] || return 1
+  out=$(cd "$root" && ROLEPOD_PROJECT_ROOT="$root" python3 -I "$reader" mode 2>/dev/null) || return 1
+  if [[ $'\n'"$out"$'\n' == *$'\n'source=project$'\n'* ]]; then
+    while IFS= read -r line; do
+      case "$line" in mode=lite|mode=standard|mode=full) mode=${line#mode=} ;; esac
+    done <<< "$out"
+    source=project
+  fi
+  rolepod_session_profile_store "$cli" "$sid" "$mode" "$source" "$surface" || return 1
+  ROLEPOD_UPGRADED_MODE=$mode ROLEPOD_UPGRADED_SOURCE=$source
   return 0
 }
 
@@ -80,7 +118,7 @@ rolepod_session_native_profile() {
 }
 
 rolepod_session_profile_load() {
-  local json=${1:-} cli=${2:-${ROLEPOD_SESSION_CLI:-unknown}} sid path mode source surface native_id=${ROLEPOD_SESSION_ID:-}
+  local json=${1:-} cli=${2:-${ROLEPOD_SESSION_CLI:-unknown}} sid path mode source surface pending native_id=${ROLEPOD_SESSION_ID:-}
   if [[ "$cli" = unknown || -z "$cli" ]]; then
     if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then cli=claude
     elif [[ "${CODEX_THREAD_ID:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]]; then cli=codex
@@ -103,7 +141,11 @@ rolepod_session_profile_load() {
       IFS= read -r mode || true
       IFS= read -r source || true
       IFS= read -r surface || true
+      IFS= read -r pending || true
     } < "$path"
+    if [[ "$pending" = pending ]] && rolepod_session_profile_upgrade "$json" "$cli" "$sid" "$mode" "$source" "$surface"; then
+      mode=$ROLEPOD_UPGRADED_MODE source=$ROLEPOD_UPGRADED_SOURCE
+    fi
     rolepod_session_profile_apply "$mode" "$source" "$surface"
     return 0
   fi

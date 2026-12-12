@@ -33,7 +33,12 @@ print(d.get("source", ""))' 2>/dev/null || printf '%s\n' "$PWD")
 rolepod_session_id_from_input "$INPUT"
 SESSION_ID=$ROLEPOD_SESSION_ID
 export ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID
-export ROLEPOD_PROJECT_ROOT="$CWD"
+# Started outside a git repo with ROLEPOD_PROJECT_ROOT already set → that root is
+# the project (a hosted session often starts above its clone); else the cwd.
+if [ -z "${ROLEPOD_PROJECT_ROOT:-}" ] || rolepod_git_root "$CWD" >/dev/null; then
+  ROLEPOD_PROJECT_ROOT="$CWD"
+fi
+export ROLEPOD_PROJECT_ROOT
 
 if [ "$REUSE" -eq 1 ] || [ "$EVENT_SOURCE" = compact ]; then
   rolepod_session_profile_load "$INPUT" "$CLI"
@@ -44,7 +49,7 @@ else
   # Create-only global defaults remain a startup exception. It does not parse
   # existing config and is deliberately before the one effective-mode read.
   [ -f "$READER" ] && python3 -I "$READER" init >/dev/null 2>&1 || true
-  RESOLVED=$(ROLEPOD_PROJECT_ROOT="$CWD" python3 -I "$READER" mode 2>/dev/null || true)
+  RESOLVED=$(ROLEPOD_PROJECT_ROOT="$ROLEPOD_PROJECT_ROOT" python3 -I "$READER" mode 2>/dev/null || true)
   MODE=lite SOURCE=default
   while IFS= read -r line; do
     case "$line" in
@@ -57,7 +62,11 @@ else
   SURFACE=$ROLEPOD_RESOLVED_SURFACE
   rolepod_session_profile_apply "$MODE" "$SOURCE" "$SURFACE"
   if [ -n "$SESSION_ID" ]; then
-    rolepod_session_profile_store "$CLI" "$SESSION_ID" "$MODE" "$SOURCE" "$SURFACE" || rolepod_session_profile_apply lite uncaptured "$SURFACE"
+    # cloud, no project config, outside any git repo → mark the profile pending: the
+    # first hook inside a repo reads that repo's config once (session-mode.sh).
+    PENDING=""
+    if [ "$SURFACE" = cloud ] && [ "$SOURCE" != project ] && ! rolepod_git_root "$ROLEPOD_PROJECT_ROOT" >/dev/null; then PENDING=pending; fi
+    rolepod_session_profile_store "$CLI" "$SESSION_ID" "$MODE" "$SOURCE" "$SURFACE" "$PENDING" || rolepod_session_profile_apply lite uncaptured "$SURFACE"
   else
     rolepod_session_profile_apply lite uncaptured "$SURFACE"
   fi
