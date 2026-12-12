@@ -20,7 +20,7 @@ section() {
 run_hook() {
   local hook=$1 mode=$2 payload=$3 sid="${RUN_SID:-mx-$$-$RANDOM}" d
   d="$HOME/.rolepod/session-profiles/claude"; mkdir -p "$d"
-  printf '%s\nproject\n' "$mode" > "$d/$sid.mode"
+  printf '%s\nproject\n%s\n' "$mode" "${RUN_SURFACE:-local}" > "$d/$sid.mode"
   payload=${payload/\{/\{\"session_id\":\"$sid\",}
   # A section that sourced session-mode.sh exported ROLEPOD_SESSION_* into
   # this shell; the hook must resolve its mode from the profile file alone.
@@ -58,6 +58,14 @@ bare-writer deny deny deny"
   [ "$(ROLEPOD_SESSION_MODE=full rolepod_gate_action no-such-gate)" = silent ] || { echo "  ✗ unknown gate"; fail=$((fail+1)); }
   [ "$(ROLEPOD_SESSION_MODE=bogus rolepod_gate_action risk-no-test)" = warn ] || { echo "  ✗ unknown mode -> lite"; fail=$((fail+1)); }
   [ "$(unset ROLEPOD_SESSION_MODE; rolepod_gate_action risk-no-test)" = warn ] || { echo "  ✗ unset mode -> lite"; fail=$((fail+1)); }
+  # cloud surface: only the three fleet gates soften to warn; every other cell keeps the table
+  for gate in bare-fanout strong-fanout bare-writer; do for mode in lite standard full; do
+    [ "$(ROLEPOD_SESSION_MODE=$mode ROLEPOD_SESSION_SURFACE=cloud rolepod_gate_action "$gate")" = warn ] || { echo "  ✗ $gate/$mode on cloud: want warn"; fail=$((fail+1)); }
+  done; done
+  for gate in private-docs subagent-ship cannot-wait collision; do
+    [ "$(ROLEPOD_SESSION_MODE=lite ROLEPOD_SESSION_SURFACE=cloud rolepod_gate_action "$gate")" = deny ] || { echo "  ✗ $gate on cloud: want deny"; fail=$((fail+1)); }
+  done
+  [ "$(ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SURFACE=off rolepod_gate_action bare-fanout)" = deny ] || { echo "  ✗ bare-fanout on off: want deny (only cloud softens)"; fail=$((fail+1)); }
   rolepod_session_profile_apply lite project
   [ "$ROLEPOD_SESSION_MODE" = lite ] && [ "$ROLEPOD_SESSION_SOURCE" = project ] || { echo "  ✗ lite profile apply did not set mode/source"; fail=$((fail+1)); }
   [ "$fail" -eq 0 ] && echo "  ✓ table: $n cells + unknown + lite profile"
@@ -234,6 +242,12 @@ if section "fleet"; then
     expect "plan-fleet/$mode" silent "$(verdict "$(fleet "$mode" "$PLAN")")"
     expect "plan-fleet-writer/$mode" silent "$(verdict "$(fleet "$mode" "$PLANWRITE")")"
     expect "plan-fleet-with-model/$mode" deny "$(verdict "$(fleet "$mode" "$PLANMODEL")")"
+  done
+  # cloud surface (owner decision 2026-12-12): the three fleet gates warn, the call runs
+  for mode in lite full; do
+    expect "bare-fanout/$mode/cloud" warn "$(verdict "$(RUN_SURFACE=cloud fleet "$mode" "$BARE")")"
+    expect "strong-fanout/$mode/cloud" warn "$(verdict "$(RUN_SURFACE=cloud fleet "$mode" "$STRONG")")"
+    expect "bare-writer/$mode/cloud" warn "$(verdict "$(RUN_SURFACE=cloud fleet "$mode" "$WRITER")")"
   done
   rm -rf "$W"
   [ "$fail" -eq 0 ] && echo "  ✓ fleet: 3 deny gates x 3 modes; plan fleet exempt; a model: call voids the exemption"

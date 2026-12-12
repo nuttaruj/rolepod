@@ -56,6 +56,7 @@ _rcfg="${BASH_SOURCE[0]%/*}"; [ "$_rcfg" != "${BASH_SOURCE[0]}" ] || _rcfg=.
 INPUT=$(cat 2>/dev/null || echo '{}')
  . "$_rcfg/lib/session-mode.sh"
 rolepod_session_profile_load "$INPUT" "${ROLEPOD_SESSION_CLI:-unknown}"
+[ "${ROLEPOD_SESSION_SURFACE:-local}" = off ] && exit 0   # surface off: reminders stay silent; the commit gates still run
 
 # ONE python3 pass for tool_name + file path (was 2 spawns — ~16ms on
 # every edit). tool first via read -r; path LAST, slurped with $(cat) so

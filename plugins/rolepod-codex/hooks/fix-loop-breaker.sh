@@ -33,6 +33,7 @@ INPUT=$(cat 2>/dev/null || true)
 _rcfg="${BASH_SOURCE[0]%/*}"; [ "$_rcfg" != "${BASH_SOURCE[0]}" ] || _rcfg=.
 . "$_rcfg/lib/session-mode.sh"
 rolepod_session_profile_load "$INPUT" "${ROLEPOD_SESSION_CLI:-unknown}"
+[ "${ROLEPOD_SESSION_SURFACE:-local}" = off ] && exit 0   # surface off: reminders stay silent; the commit gates still run
 
 printf '%s' "$INPUT" | python3 -I -c '
 import hashlib, json, os, re, sys, tempfile

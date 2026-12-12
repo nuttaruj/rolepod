@@ -44,6 +44,16 @@ set -euo pipefail
 INPUT=$(cat 2>/dev/null || echo '{}')
 SESSION_STATE="$(dirname "$0")/lib/session_state.py"
 [ -f "$SESSION_STATE" ] || exit 0
+# Surface (the session profile): off → silent; cloud → no context-check note,
+# and no route nudge on a host envelope (a prompt that is one <tag>…</tag> element:
+# a wake, a relay, a task notification) — only on a person's own words.
+SURFACE=local
+if [ -f "$(dirname "$0")/lib/session-mode.sh" ]; then
+  . "$(dirname "$0")/lib/session-mode.sh"
+  rolepod_session_profile_load "$INPUT" "${ROLEPOD_SESSION_CLI:-unknown}"
+  SURFACE=${ROLEPOD_SESSION_SURFACE:-local}
+fi
+[ "$SURFACE" = off ] && exit 0
 
 # "<ctx tokens> <sid|-> <has_prompt> <route stale|-> <auto> <child>" — one line;
 # child = 1 when the payload carries a non-empty agent_id (a sub-agent's prompt): the hook stays silent.
@@ -59,7 +69,9 @@ CTX=${CTX:-0}; [ "$SID" = "-" ] && SID=""
 CTX_MSG=""
 CTX_LINE=400000
 STATE_DIR="$HOME/.rolepod/ctx-nudge"
-if [ -n "$SID" ] && [ "$CTX" -ge "$CTX_LINE" ] 2>/dev/null; then   # no session id = no throttle = no note
+if [ "$SURFACE" = cloud ]; then
+  :   # the host manages context on the cloud surface: no context-check note
+elif [ -n "$SID" ] && [ "$CTX" -ge "$CTX_LINE" ] 2>/dev/null; then   # no session id = no throttle = no note
   mkdir -p "$STATE_DIR" 2>/dev/null || true
   LAST=$(cat "$STATE_DIR/$SID" 2>/dev/null || echo "")
   if [ "$LAST" != "fired" ]; then   # a pre-v2.119.1 bucket number reads as "armed" — one note, then "fired"
@@ -98,6 +110,13 @@ fi
 # text (fallback to the Stop hook in session-lifecycle.sh), so the log fills
 # itself — the manual append was measured at 0 lines in every product repo.
 ROUTE_MSG=""
+# Host envelope = the whole prompt is one element: it opens with <name …> (after
+# blanks or escaped newlines) and ends with </name>. `<div> fix this` is a person.
+_env_open='"prompt"[[:space:]]*:[[:space:]]*"([[:space:]]|\\[nrt])*(<|\\u003[cC])([a-z][a-z0-9_-]*)([[:space:]]|>|\\u003[eE]|\\[nrt])'
+if [ "$SURFACE" = cloud ] && [[ "$INPUT" =~ $_env_open ]]; then
+  _env_close='(<|\\u003[cC])\\?/'"${BASH_REMATCH[3]}"'(>|\\u003[eE])([[:space:]]|\\[nrt])*"'
+  if [[ "$INPUT" =~ $_env_close ]]; then ROUTE=-; fi   # a host envelope, not a person's commission
+fi
 if [ "$ROUTE" = "stale" ]; then
   # Full ladder once per session, then a one-line reminder (v2.209). No session id = no throttle = full text.
   RSEEN="$HOME/.rolepod/route-nudge"

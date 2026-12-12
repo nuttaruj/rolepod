@@ -33,11 +33,15 @@ home=$(mktemp -d); briefs=$(mktemp); trap 'rm -rf "$home" "$briefs"' EXIT
 # session-start therefore always measures the default mode (lite); --mode only reaches plan-lint.
 scratch="$home/proj"; mkdir -p "$scratch"
 export GIT_CONFIG_NOSYSTEM=1
+# The baseline is the local surface: a cloud host (CLAUDE_CODE_REMOTE=true) or ROLEPOD_SURFACE would add the Surface text.
+unset CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
 HOME="$home" git -C "$scratch" init -q
 HOME="$home" git -C "$scratch" symbolic-ref HEAD refs/heads/main
 HOME="$home" git -C "$scratch" -c user.name=measure -c user.email=measure@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "measure fixture"
 ss=$(printf '{"cwd":"%s","source":"startup","session_id":"measure"}' "$scratch" | HOME="$home" bash plugins/rolepod/hooks/session-start.sh --cli claude)
 export MEASURE_SS="$ss"
+ss_cloud=$(printf '{"cwd":"%s","source":"startup","session_id":"measure-cloud"}' "$scratch" | HOME="$home" ROLEPOD_SURFACE=cloud bash plugins/rolepod/hooks/session-start.sh --cli claude)
+export MEASURE_SS_CLOUD="$ss_cloud"
 # brief tasks: lines "name<TAB>len" per plan task, from plan-lint --brief N (N = 1.. until "Task N not found").
 # A brief length is len($(...)): trailing newlines are stripped (1-2 chars below the raw stream).
 # Brief rows still print the checkout path (baseroot) and inline predecessor receipts when present (gitignored dir).
@@ -92,6 +96,7 @@ def add(reader, artifact, n):
 ss = json.loads(os.environ["MEASURE_SS"])["hookSpecificOutput"]["additionalContext"]
 session_start = len(ss)
 add("lead", "session-start", session_start)
+add("lead", "session-start-cloud", len(json.loads(os.environ["MEASURE_SS_CLOUD"])["hookSpecificOutput"]["additionalContext"]))
 
 skill_listing = 0
 for f in sorted(glob.glob(S + "*/SKILL.md")):

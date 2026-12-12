@@ -22,6 +22,7 @@ pass() { echo "  ✓ $1"; }
 bad()  { echo "  ✗ $1"; fail=$((fail + 1)); }
 
 echo "always-on-hook:"
+unset ROLEPOD_SESSION_SURFACE   # the cases below set it per call
 
 # 1. Hook emits valid JSON with the SessionStart additionalContext shape
 #    (a missing hook or empty core file fails here too — bash "$HOOK" then
@@ -60,6 +61,31 @@ assert d["hookSpecificOutput"]["additionalContext"] == open(sys.argv[1], encodin
   fi
 else
   bad "plugins/rolepod/hooks/always-on-loader.sh missing"
+fi
+
+# 5. Surface: cloud → the short cloud core (host rules win, repo-code scope,
+#    role from the host, under ~2,500 chars); off → no output; local → the full core.
+CLOUD_CORE="$REPO_DIR/plugins/rolepod/hooks/always-on-core-cloud.md"
+if [ -f "$HOOK" ] && [ -f "$CLOUD_CORE" ]; then
+  OUT_CL=$(echo '{}' | ROLEPOD_SESSION_SURFACE=cloud bash "$HOOK" 2>/dev/null || echo "")
+  if printf '%s' "$OUT_CL" | python3 -c '
+import sys, json
+c = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+assert c == open(sys.argv[1], encoding="utf-8").read()
+assert len(c) <= 2500, len(c)
+for need in ("## Precedence", "the host wins", "## Scope", "git repo", "## Role", "Coordinator", "REVIEW NEEDED"):
+    assert need in c, need
+' "$CLOUD_CORE" 2>/dev/null; then
+    pass "cloud surface emits the cloud core (<= 2500 chars: precedence, scope, role, review)"
+  else
+    bad "cloud surface did not emit the cloud core"
+  fi
+  OUT_OFF=$(echo '{}' | ROLEPOD_SESSION_SURFACE=off bash "$HOOK" 2>/dev/null || echo "x")
+  [ -z "$OUT_OFF" ] && pass "off surface emits nothing" || bad "off surface emitted: ${OUT_OFF:0:80}"
+  OUT_LO=$(echo '{}' | ROLEPOD_SESSION_SURFACE=local bash "$HOOK" 2>/dev/null || echo "")
+  [ "$OUT_LO" = "$OUT" ] && pass "local surface emits the full core, same bytes as unset" || bad "local surface payload differs from unset"
+else
+  bad "cloud core missing: $CLOUD_CORE"
 fi
 
 # 4. hooks.json wires the loader into the SessionStart array.
