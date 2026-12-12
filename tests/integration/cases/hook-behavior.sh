@@ -49,24 +49,34 @@ ledger_check() { # unconditional guard, once per run (the parent in a parallel r
 # per-section seconds (the slowest, the R4 section, ~23 s, is the floor); a
 # section the map does not name (the doctor one) runs in group 1.
 HB_GROUPS=8
-hb_group_of() { # $1 = the section's 1-based position in the file
+hb_group_of() { # $1 = the section's 1-based position in the file; sets hb_g (no subshell)
   case "$1" in
-    3|13|15|30|41) echo 1 ;;
-    6|11|20|31) echo 2 ;;
-    8|12|23|26|34) echo 3 ;;
-    7|9|10|18|38) echo 4 ;;
-    5|24|25|28|39) echo 5 ;;
-    2|4|19|29|32|36) echo 6 ;;
-    14|16|21|22|33|35) echo 7 ;;
-    1|17|27|37|40) echo 8 ;;
-    *) echo 1 ;;
+    3|13|15|30|41) hb_g=1 ;;
+    6|11|20|31) hb_g=2 ;;
+    8|12|23|26|34) hb_g=3 ;;
+    7|9|10|18|38) hb_g=4 ;;
+    5|24|25|28|39) hb_g=5 ;;
+    2|4|19|29|32|36) hb_g=6 ;;
+    14|16|21|22|33|35) hb_g=7 ;;
+    1|17|27|37|40) hb_g=8 ;;
+    *) hb_g=1 ;;
   esac
+}
+hb_cleanup() { # EXIT / INT / TERM of the parent: no child outlives it, no $HB_OUT is left
+  local rc=$? p
+  trap - EXIT INT TERM
+  for p in ${hb_pids[@]+"${hb_pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  for p in ${hb_pids[@]+"${hb_pids[@]}"}; do wait "$p" 2>/dev/null || true; done
+  rm -rf "${HB_OUT:-}"
+  exit "$rc"
 }
 if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${HB_GROUP:-}" ]; then
   HB_OUT=$(mktemp -d)
   [ -n "$HB_OUT" ] && [ -d "$HB_OUT" ] || { echo "hook-behavior: mktemp -d failed" >&2; exit 1; }
-  trap 'rm -rf "$HB_OUT"' EXIT
-  hb_pids=(); g=1
+  hb_pids=()
+  trap hb_cleanup EXIT
+  trap 'exit 143' INT TERM
+  g=1
   while [ "$g" -le "$HB_GROUPS" ]; do
     HB_GROUP=$g HB_OUT=$HB_OUT bash "${BASH_SOURCE[0]}" >"$HB_OUT/g-$g.out" 2>&1 &
     hb_pids+=("$!"); g=$((g+1))
@@ -85,6 +95,9 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${HB_GROUP:-}" ]; then
   done
   ledger_check
   echo "  · $hb_ran of $hb_total sections ran"
+  if [ "$hb_total" -eq 0 ] || [ "$hb_ran" -ne "$hb_total" ]; then   # a section the group map lost
+    echo "  ✗ the groups ran $hb_ran of $hb_total sections"; fail=$((fail+1))
+  fi
   if [ "$fail" -eq 0 ]; then echo "  ✓ pass"; exit 0; fi
   echo "  ✗ fail ($fail behavioral assertions failed)"; exit 1
 fi
@@ -93,6 +106,7 @@ fi
 SANDBOX_CWD="$(dirname "$REPO_DIR")/rp-hb-sandbox.$$"
 rm -rf "$SANDBOX_CWD"; mkdir -p "$SANDBOX_CWD"
 trap 'rm -rf "$SANDBOX_CWD"' EXIT
+trap 'exit 143' INT TERM   # so a signalled child still runs its EXIT trap (bash 3.2 skips it otherwise)
 ( cd "$SANDBOX_CWD" && git init -q . && git config user.email t@t && git config user.name t \
   && git commit -q --allow-empty -m base )
 cd "$SANDBOX_CWD"
@@ -155,8 +169,9 @@ section() { # $1 = banner title; prints the banner itself (one copy of the
   # gates the block on ROLEPOD_CASE (regex substring match against the title)
   # and, in a parallel child, on the section's group
   TOTAL_SECTIONS=$((TOTAL_SECTIONS+1))
-  if [ -n "${HB_GROUP:-}" ] && [ "$(hb_group_of "$TOTAL_SECTIONS")" != "$HB_GROUP" ]; then
-    return 1
+  if [ -n "${HB_GROUP:-}" ]; then
+    hb_group_of "$TOTAL_SECTIONS"
+    [ "$hb_g" = "$HB_GROUP" ] || return 1
   fi
   echo "── $1 ──"
   if [ -n "${ROLEPOD_CASE:-}" ] && ! [[ "$1" =~ $ROLEPOD_CASE ]]; then
@@ -166,7 +181,7 @@ section() { # $1 = banner title; prints the banner itself (one copy of the
   # set_workflow_mode exports the session profile; a section starts from the
   # default profile, as when it runs alone, never from the one a section that
   # happens to share its group left behind.
-  [ -z "${HB_GROUP:-}" ] || unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE ROLEPOD_SESSION_CLI
+  unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE ROLEPOD_SESSION_CLI
   return 0
 }
 
@@ -479,7 +494,7 @@ TMP=$(mktemp -d)
 # section alone used to leave $TMPT empty, turning "$TMPT/.rolepod" into the
 # absolute path "/.rolepod" (read-only fs, hard mkdir failure).
 TMPT=$(mktemp -d)
-trap 'rm -rf "$TMP" "$SANDBOX_CWD" ${TMPT:+"$TMPT"}' EXIT
+trap 'rm -rf "$TMP" "$SANDBOX_CWD" ${TMPT:+"$TMPT"} ${RN_TMP:+"$RN_TMP"} "$NUDGE_OFF_HOME"' EXIT
 (
   cd "$TMP"
   git init -q .
