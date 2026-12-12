@@ -10,6 +10,8 @@ The repo's required checks (branch protection, CI config) decide what is require
 | Phase 2 (path-triggered) | the touched module's full suite | YES when triggered |
 | Phase 3 (nightly / manual) | integration · E2E · chaos · security deep · perf benchmark | NO by default — YES if the repo's own required checks list it (read branch protection / CI config first; never demote a repo-required lane on this table's say-so) |
 
+The lanes a pull request waits on (Phase 1 plus any triggered Phase 2) finish within 10 minutes in total. Over it → run the suite in parallel or cut tests that cover the same rule twice; never drop a required lane to fit, and fix a slow test at its cause.
+
 ## Triage a red lane
 
 A red required lane blocks the merge. Before re-running or escalating,
@@ -19,7 +21,7 @@ triage WHY it is red — the response differs by cause.
 |-------------|--------|--------|
 | Does the failure sit in code the diff does not touch? | The branch is not behind its base | `git fetch`, then `git merge-base --is-ancestor origin/<base> HEAD`; not an ancestor → rebase (Merge conflicts below) and re-run, no regression trace |
 | Did your diff cause it? | The failure is in a file / test your branch touched | Fix it on the branch, re-push |
-| Is it flaky or infra? | Passes on re-run with no code change, or runner timeout / network error / image-pull fail | Re-run once. The same failure on the second run is not a flake → trace it on your diff, or `rolepod-builder` when it is infra. A real flake → debug-issue's `flake-triage.md`; fix it or quarantine it with an issue |
+| Is it flaky or infra? | Passes on re-run with no code change, or runner timeout / network error / image-pull fail | Infra (runner timeout, network, image pull) → re-run once; green → proceed. A test that fails and then passes on the same code is a flake, and a green re-run never clears it: quarantine it now (the repo's skip / quarantine list, an issue, a fix-by date one week out), then fix it at its cause by debug-issue's `flake-triage.md`; past the date → fix it or delete it. The same failure on the second run is not a flake → trace it on your diff, or `rolepod-builder` when it is infra |
 | Is it a real regression? | A test unrelated to your diff fails on a current base | Stop — your change has a wider blast radius than planned; trace it |
 | Is the lane itself broken? | Lane config / a dependency changed on the target branch | Coordinate a fix on the target branch; do not merge on top of a broken lane |
 

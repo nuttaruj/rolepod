@@ -103,7 +103,10 @@ reviewer	skills/adversarial-review/SKILL.md	6691
 reviewer	skills/review-code/SKILL.md	11437
 reviewer	skills/review-security/SKILL.md	8053
 scout	agents/rolepod-scout.md	6689
-note	lead	session-path	74699	host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules; the clean lens question; parity tests leave with the old shape
+note	lead	session-path	74837	test strategy: lint before tests, integration over unit per part, E2E for money / users / data, 10-minute PR lanes, flake quarantine, post-deploy smoke + rollback; host thread rule in four skills; workflow.review = pr rule and the review-now offer; five one-line technique rules; the clean lens question; parity tests leave with the old shape
+note	lead	skills/finish-work/references/ci-triage.md	4316	10-minute PR lanes; flake quarantine now, fix within a week
+note	lead	skills/finish-work/templates/release-checklist.md	1548	post-deploy smoke line
+note	lead	skills/write-spec/templates/spec-template.md	2825	critical-path E2E defined as money, users or data
 note	lead	skills/check-work/SKILL.md	5995	a measured number: alternating runs, median and range
 note	lead	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
 note	owner	skills/debug-issue/SKILL.md	10760	test the shared premise before the next fix
@@ -113,7 +116,7 @@ note	lead	skills/write-spec/references/question-bank.md	4599	the expert question
 note	reviewer	skills/adversarial-review/SKILL.md	6924	a finding carries the command that shows the failure; trace the one safety fact first
 note	lead	skills/review-code/SKILL.md	14160	readers a symbol search misses; ten test-writing rules with exceptions in test-quality
 note	reviewer	skills/review-code/SKILL.md	14160	readers a symbol search misses; ten test-writing rules with exceptions in test-quality
-note	owner	skills/tdd-flow/SKILL.md	9384	ten test-writing rules with exceptions in test-quality; a bug fix always lands a test
+note	owner	skills/tdd-flow/SKILL.md	9581	getter / setter evidence-after; one integration test per seam over a unit per part; ten test-writing rules with exceptions in test-quality; a bug fix always lands a test
 note	owner	agents/rolepod-qa.md	10968	ten test-writing rules with exceptions in test-quality
 note	lead	skills/debug-issue/references/flake-triage.md	1210	a longer timeout is no flake fix
 note	owner	skills/debug-issue/references/flake-triage.md	1210	a longer timeout is no flake fix
@@ -121,12 +124,12 @@ note	lead	skills/implement-plan/references/writing.md	3037	one job per dev docum
 note	owner	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
 note	owner	skills/simplify-code/SKILL.md	8191	rule-guarding comment and wide state rows
 note	lead	skills/convening-code-review/SKILL.md	12430	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule
-note	lead	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
+note	lead	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
 note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause
 note	lead	skills/using-rolepod/references/model-tiers.md	9448	team-host peer agent first in the portable role dispatch; host thread
 note	lead	standing	19238	using-rolepod team-host fallback; host thread; workflow.review = pr clause
-note	owner	code-writer-own	25147	implement-plan own-branch commit rule; workflow.review = pr clause; ten test-writing rules with exceptions in test-quality
-note	owner	skills/implement-plan/SKILL.md	9618	sub-agent ban vs a session on its own branch; workflow.review = pr clause
+note	owner	code-writer-own	25446	lint and typecheck before tests; getter / setter evidence-after; one integration test per seam; implement-plan own-branch commit rule; workflow.review = pr clause; ten test-writing rules with exceptions in test-quality
+note	owner	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
 note	review-round	lite-r4-round1	52624	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; test-writing rules
 note	review-round	standard-r4-round1	80774	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact; test-writing rules
 note	lead	skills/coordinating-parallel-tracks/SKILL.md	9128	host thread worktree and plan-file rule

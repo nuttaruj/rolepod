@@ -23,7 +23,7 @@
 - [[FILL: criterion]] — proven by: [[FILL: command, case file or observation; no line ranges]]
 
 ## Testing decisions
-[[FILL: Name the fewest highest existing seams that reach behavior, expected assertion, and prior-art tests. Explain a new seam. Edge / error / race cases need a criterion or R4 risk. Name a permanent user-visible E2E only for a critical path; Verify observes other flows once. No logic change → `None — evidence-after: <check>`. A one-off review → last bullet `- **Phase-end review:** <what the spec lens checks>`.]]
+[[FILL: Name the fewest highest existing seams that reach behavior, expected assertion, and prior-art tests. Explain a new seam. Edge / error / race cases need a criterion or R4 risk. Name a permanent user-visible E2E only for a critical path — a flow whose failure loses money, users or data (sign-up, login, booking, payment) — few, each running the whole flow; Verify observes other flows once. No logic change → `None — evidence-after: <check>`. A one-off review → last bullet `- **Phase-end review:** <what the spec lens checks>`.]]
 
 ## Constraints
 [[FILL: Stated stack, deadline, no-touch zones, compatibility, and settled rollout / rollback constraints. Repeat feature may cite `Unchanged — <prior> §Constraints`. Omit unstated details.]]

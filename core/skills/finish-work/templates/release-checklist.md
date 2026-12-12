@@ -9,6 +9,7 @@
 
 ## Success signal
 - [ ] Launch success signal and threshold named: <metric · target · observation window>
+- [ ] Post-deploy smoke named: <command or probe · what green means · rollback when red>
 
 ## Monitoring (when production monitoring is needed)
 - [ ] Dashboard URL: <url>
