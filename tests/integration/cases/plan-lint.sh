@@ -6,7 +6,10 @@
 # The lint (as documented in write-plan SKILL.md self-review):
 #   grep -q '^## Failure policy' <plan> && every `### Task` block carries its
 #   own Command: line (per block — write-plan's scripts/plan-lint.sh and the inline awk).
-set -euo pipefail
+# No pipefail: `printf '%s\n' "$OUT" | grep -q …` ends grep at the first match, and the
+# printf that loses that race gets EPIPE / SIGPIPE (141) — a false red once slices run
+# in parallel. Every such pipeline is an `if` / `&&` assertion on grep's own status.
+set -eu
 
 # Most brief assertions exercise Standard review routing; pin that profile
 # explicitly so the global Lite default does not alter their seam.
@@ -28,6 +31,166 @@ plan_lint() { # $1 = plan file; returns 0 = lint pass
     && awk '/^### (Task ?|T)[0-9]/{t++;c[t]=0;i=1;next} /^## /{i=0} i&&/Command:/{c[t]=1} END{if(!t)exit 1;for(k=1;k<=t;k++)if(!c[k])exit 1}' "$1"
 }
 
+# Each plan-lint.sh call costs 0.1-0.5 s (python + git spawns), and ~360 calls ran one
+# after another. The body below is cut at `# @@SLICE@@` lines into independent slices
+# that run in parallel, each in its own child with this prelude and its own $TMP; the
+# parent prints the slices' output in file order. A slice shares no variable, file or
+# helper with another: a helper (mk, mkf, ...) is defined in the slice that uses it.
+REPO_DIR="${PL_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+export PL_REPO_DIR="$REPO_DIR"
+cd "$REPO_DIR"  # --brief resolves its project root from the cwd
+# The base checkout (main worktree root) --brief names for receipts: same from a worktree or the base.
+BASE_ROOT="$(cd "$REPO_DIR" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint.sh}"
+# Fixtures more than one slice reads (each child rebuilds them in its own $TMP).
+cat > "$TMP/one-each.md" <<'EOF'
+# One Each Plan
+### Task 1: api
+- [ ] Files: api/users.py
+- [ ] Command: pytest api/
+### Task 2: ui
+- [ ] Files: ui/form.tsx
+- [ ] Command: npm test
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-plan.md" <<'EOF'
+# Brief Plan
+
+## Source spec
+docs/specs/brief-2026-09-17.md
+
+## Files to touch
+- `api/users.py` — endpoint
+- `ui/form.tsx` — form
+- `docs/readme.md` — docs
+
+## Tasks
+
+### Task 1: api endpoint
+- **Delivers:** users can list via API.
+- **Blocked by:** none
+- [ ] **Files:** `api/users.py`
+- [ ] **Change:** add GET /users
+- [ ] **Test / evidence:** pytest api/
+- [ ] **Command:** pytest api/
+- **Owner:** backend-developer
+- **Done when:** pytest passes
+
+### Task 2: form UI
+- **Delivers:** users can submit the form.
+- **Blocked by:** Task 1
+- [ ] **Read first:** ui/existing-form.tsx for the pattern
+- [ ] **Files:** `ui/form.tsx`
+- [ ] **Change:** wire form to API
+- [ ] **Test / evidence:** vitest ui/
+- [ ] **Command:** npm test
+- **Owner:** frontend-developer
+- **Done when:** npm test passes
+
+### Task 3: docs
+- **Delivers:** docs describe the endpoint.
+- **Blocked by:** Task 1
+- [ ] **Files:** `docs/readme.md`
+- [ ] **Change:** write docs
+- [ ] **Command:** true
+- **Owner:** content-strategist (dev)
+- **Done when:** docs read fine
+
+## Parallel layout
+Parallel — contract: `brief-contract.md`
+
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-contract.md" <<'EOF'
+# Brief Contract
+
+## File ownership
+- `backend-developer (T1)`: `api/users.py`
+- `frontend-developer (T2)`: `ui/form.tsx`, `ui/existing-form.tsx`
+- `content-strategist (T3)`: `docs/readme.md`
+
+## Do-not-touch list
+`scripts/release.sh`, `lib/secrets.env`
+EOF
+HOME_FULL="$TMP/home-full"; mkdir -p "$HOME_FULL/.rolepod"
+printf '{"workflow":{"mode":"full"}}\n' > "$HOME_FULL/.rolepod/config.json"
+HOME_NOXP="$TMP/home-noxpool"; mkdir -p "$HOME_NOXP/.rolepod"
+HOME_XP="$TMP/home-xpool"; mkdir -p "$HOME_XP/.rolepod"
+printf '{"pool":{"reviewer":{"review":"codex"}}}\n' > "$HOME_XP/.rolepod/config.json"
+cat > "$TMP/brief-tier-r3.md" <<'EOF'
+### Task 1: two files
+- **Delivers:** x
+- **Blocked by:** none
+- [ ] **Files:** `src/a.py`, `src/b.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-tier-r3-two.md" <<'EOF'
+### Task 1: two files
+- **Delivers:** x
+- **Blocked by:** none
+- [ ] **Files:** `src/a.py`, `src/b.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+### Task 2: two more files
+- **Delivers:** y
+- **Blocked by:** 1
+- [ ] **Files:** `src/c.py`, `src/d.py`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+cat > "$TMP/brief-auth.md" <<'EOF'
+### Task 1: auth
+- **Delivers:** users can log in.
+- **Blocked by:** none
+- [ ] **Files:** `src/auth/login.ts`
+- [ ] **Command:** true
+- **Owner:** backend-developer
+- **Done when:** true
+## Parallel layout
+Sequential — single owner.
+## Failure policy
+Default: stop.
+EOF
+if [ -z "${PL_CHILD:-}" ]; then
+  SELF="${BASH_SOURCE[0]}"
+  PRE=$(/usr/bin/grep -n '^# @@PRELUDE-END@@' "$SELF" | head -1 | cut -d: -f1)
+  NSLICE=$(/usr/bin/grep -c '^# @@SLICE@@' "$SELF")
+  pids=()
+  for ((k=1; k<=NSLICE; k++)); do
+    { head -n "$PRE" "$SELF"; awk -v k="$k" '/^# @@SLICE@@/{c++; next} c==k' "$SELF"; echo 'exit $((fail > 0))'; } > "$TMP/slice-$k.sh"
+    PL_CHILD=1 bash "$TMP/slice-$k.sh" > "$TMP/slice-$k.out" 2>&1 &
+    pids+=($!)
+  done
+  for ((k=1; k<=NSLICE; k++)); do
+    wait "${pids[$((k-1))]}" || fail=$((fail+1))
+    cat "$TMP/slice-$k.out"
+  done
+  if [ "$fail" -eq 0 ]; then
+    echo "  ✓ pass"
+    exit 0
+  fi
+  echo "  ✗ fail ($fail)"
+  exit 1
+fi
+# @@PRELUDE-END@@
+
+# @@SLICE@@
 # ── Dirty plan: 2 tasks, 1 Command, no Failure policy → must FAIL lint ──
 cat > "$TMP/dirty.md" <<'EOF'
 # Feature Plan
@@ -84,11 +247,6 @@ else
 fi
 
 # ── write-plan's scripts/plan-lint.sh — ownership completeness on parallel plans ─────
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cd "$REPO_DIR"  # --brief resolves its project root from the cwd
-# The base checkout (main worktree root) --brief names for receipts: same from a worktree or the base.
-BASE_ROOT="$(cd "$REPO_DIR" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
-LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint.sh}"
 cat > "$TMP/par-plan.md" <<'EOF'
 # Par Plan
 ## Files to touch
@@ -243,19 +401,6 @@ if printf '%s' "$OUT" | grep -q 'missing Command: Task 2'; then
 else
   echo "  ✗ plan-lint.sh let Task 1's extra Commands cover for Task 2"; fail=$((fail+1))
 fi
-cat > "$TMP/one-each.md" <<'EOF'
-# One Each Plan
-### Task 1: api
-- [ ] Files: api/users.py
-- [ ] Command: pytest api/
-### Task 2: ui
-- [ ] Files: ui/form.tsx
-- [ ] Command: npm test
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
 bash "$LINT" "$TMP/one-each.md" >/dev/null \
   && echo "  ✓ plan-lint.sh passes one Command per task" \
   || { echo "  ✗ plan-lint.sh rejected a plan with one Command per task"; fail=$((fail+1)); }
@@ -632,6 +777,7 @@ RC=0; OUT=$(bash "$LINT" "$TMP/tpl-nocmd.md" 2>&1) || RC=$?
 if [ "$RC" -ne 0 ] && echo "$OUT" | grep -q 'missing Command: Task 1'; then
   echo "  ✓ plan-lint.sh rejects a plan-template task block that lacks its Command label"
 else echo "  ✗ plan-lint.sh passed a template-shaped task block with no Command rc=$RC: $OUT"; fail=$((fail+1)); fi
+# @@SLICE@@
 # ── Advisories — prefactor smell + nothing to dispatch ────────
 # Both are ADVISORY: never fail, exit code unchanged either way.
 mkf() { # $1 = file, $2.. = task blocks (heading, Blocked by, Files, Owner)
@@ -1013,67 +1159,6 @@ else
   echo "  ✗ plain plan-lint.sh output changed:"; diff <(printf '%s' "$EXPECTED_PLAIN") <(printf '%s' "$OUT"); fail=$((fail+1))
 fi
 
-cat > "$TMP/brief-plan.md" <<'EOF'
-# Brief Plan
-
-## Source spec
-docs/specs/brief-2026-09-17.md
-
-## Files to touch
-- `api/users.py` — endpoint
-- `ui/form.tsx` — form
-- `docs/readme.md` — docs
-
-## Tasks
-
-### Task 1: api endpoint
-- **Delivers:** users can list via API.
-- **Blocked by:** none
-- [ ] **Files:** `api/users.py`
-- [ ] **Change:** add GET /users
-- [ ] **Test / evidence:** pytest api/
-- [ ] **Command:** pytest api/
-- **Owner:** backend-developer
-- **Done when:** pytest passes
-
-### Task 2: form UI
-- **Delivers:** users can submit the form.
-- **Blocked by:** Task 1
-- [ ] **Read first:** ui/existing-form.tsx for the pattern
-- [ ] **Files:** `ui/form.tsx`
-- [ ] **Change:** wire form to API
-- [ ] **Test / evidence:** vitest ui/
-- [ ] **Command:** npm test
-- **Owner:** frontend-developer
-- **Done when:** npm test passes
-
-### Task 3: docs
-- **Delivers:** docs describe the endpoint.
-- **Blocked by:** Task 1
-- [ ] **Files:** `docs/readme.md`
-- [ ] **Change:** write docs
-- [ ] **Command:** true
-- **Owner:** content-strategist (dev)
-- **Done when:** docs read fine
-
-## Parallel layout
-Parallel — contract: `brief-contract.md`
-
-## Failure policy
-Default: stop.
-EOF
-cat > "$TMP/brief-contract.md" <<'EOF'
-# Brief Contract
-
-## File ownership
-- `backend-developer (T1)`: `api/users.py`
-- `frontend-developer (T2)`: `ui/form.tsx`, `ui/existing-form.tsx`
-- `content-strategist (T3)`: `docs/readme.md`
-
-## Do-not-touch list
-`scripts/release.sh`, `lib/secrets.env`
-EOF
-
 # (1) --brief 2 with a contract: headings in order, Goal/Command verbatim,
 # Files allowed = task Files ∪ contract slice, Files forbidden = the rest.
 OUT=$(bash "$LINT" --brief 2 "$TMP/brief-plan.md" "$TMP/brief-contract.md")
@@ -1265,6 +1350,7 @@ else
 fi
 rm -rf "$EZ"
 
+# @@SLICE@@
 # ── --brief Files forbidden: a `;` ends a clause like a
 # `,` — the do-not-touch line below is copied verbatim from the
 # write-prototype cohesion contract (same reason as above — a synthetic
@@ -1320,25 +1406,11 @@ else
   echo "  ✗ --brief prose-only Tier wrong: $OUT3"; fail=$((fail+1))
 fi
 
-# (3) a task whose Files include src/auth/login.ts → security-engineer appended.
-cat > "$TMP/brief-auth.md" <<'EOF'
-### Task 1: auth
-- **Delivers:** users can log in.
-- **Blocked by:** none
-- [ ] **Files:** `src/auth/login.ts`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
+# (3) a task whose Files include src/auth/login.ts → security-engineer appended
+# ($TMP/brief-auth.md, built in the prelude).
 # Workflow intensity is carried by the active session environment, not read
 # from config again by a later plan-lint invocation.
 OUTSTD=$(cd "$TMP" && ROLEPOD_SESSION_MODE=standard ROLEPOD_SESSION_SOURCE=default bash "$LINT" --brief 1 "$TMP/brief-auth.md")
-HOME_FULL="$TMP/home-full"; mkdir -p "$HOME_FULL/.rolepod"
-printf '{"workflow":{"mode":"full"}}\n' > "$HOME_FULL/.rolepod/config.json"
 OUTA=$(cd "$TMP" && HOME="$HOME_FULL" ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$TMP/brief-auth.md")
 STD_REV=$(printf '%s\n' "$OUTSTD" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
 FULL_REV=$(printf '%s\n' "$OUTA" | awk '/^## Reviewers/{on=1; next} /^## /{on=0} on')
@@ -1657,19 +1729,6 @@ fi
 # (3b) two non-test source files, no risk path → R3 (multi-file), no reviewer
 # in the loop (the track-end review covers it — spec lean-loop-
 # 2026-09-23 Task 2).
-cat > "$TMP/brief-tier-r3.md" <<'EOF'
-### Task 1: two files
-- **Delivers:** x
-- **Blocked by:** none
-- [ ] **Files:** `src/a.py`, `src/b.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
 OUTR3=$(cd "$TMP" && bash "$LINT" --brief 1 "$TMP/brief-tier-r3.md")
 if printf '%s\n' "$OUTR3" | grep -A1 '^## Tier' | grep -qF 'R3 (multi-file)' \
   && printf '%s\n' "$OUTR3" | grep -A1 '^## Reviewers' | tail -1 | grep -qF '`rolepod-reviewer` `lens: spec` + `rolepod-reviewer` `lens: standards`'; then
@@ -1703,27 +1762,8 @@ if bash "$LINT" --brief 1 "$TMP/brief-tier-r3-lead.md" | grep -A1 '^## Reviewers
 else
   echo "  ✗ --brief Lead-owned sibling counted as a code task"; fail=$((fail+1))
 fi
-# (b) two code tasks in the one Sequential track → none (track-end review).
-cat > "$TMP/brief-tier-r3-two.md" <<'EOF'
-### Task 1: two files
-- **Delivers:** x
-- **Blocked by:** none
-- [ ] **Files:** `src/a.py`, `src/b.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-### Task 2: two more files
-- **Delivers:** y
-- **Blocked by:** 1
-- [ ] **Files:** `src/c.py`, `src/d.py`
-- [ ] **Command:** true
-- **Owner:** backend-developer
-- **Done when:** true
-## Parallel layout
-Sequential — single owner.
-## Failure policy
-Default: stop.
-EOF
+# (b) two code tasks in the one Sequential track → none (track-end review);
+# $TMP/brief-tier-r3-two.md is built in the prelude.
 OUTR3B=$(bash "$LINT" --brief 1 "$TMP/brief-tier-r3-two.md")
 if printf '%s\n' "$OUTR3B" | grep -A1 '^## Reviewers' | tail -1 | grep -qF '`none` — the track-end review covers this task'; then
   echo "  ✓ plan-lint.sh --brief: two code tasks in one track → Reviewers none (the track-end review covers them)"
@@ -1760,9 +1800,6 @@ fi
 # (3d) external-pool-review-only: pool on + an R2/R3/R4 task -> the C2 line under
 # the lens line (lite / standard / full R4, only-code R3 / R2); pool off
 # never prints it; the brief has no ## Write section.
-HOME_XP="$TMP/home-xpool"; mkdir -p "$HOME_XP/.rolepod"
-printf '{"pool":{"reviewer":{"review":"codex"}}}\n' > "$HOME_XP/.rolepod/config.json"
-HOME_NOXP="$TMP/home-noxpool"; mkdir -p "$HOME_NOXP/.rolepod"
 C2_TXT='Pool on → each lens runs external instead: `bash <cross-family skill folder>/scripts/cross-family.sh --kind review --lens spec --brief <this brief> --attach <diff> --detach`, the same with `--lens standards`, then `--collect <job> --timeout 540` for each in the foreground (exit 6 = still running: run it again); a lens whose run fails, comes back weak or is refused → `rolepod-reviewer` with that lens, same round.'
 xp_brief() { # <home> <mode> <plan>
   ( cd "$TMP" && HOME="$1" ROLEPOD_SESSION_MODE="$2" ROLEPOD_SESSION_SOURCE=global bash "$LINT" --brief 1 "$3" )
@@ -2007,6 +2044,7 @@ else
 fi
 
 # Budget line: the generated brief carries the tool budget (mechanism, not prose).
+OUT=$(bash "$LINT" --brief 2 "$TMP/brief-plan.md" "$TMP/brief-contract.md")
 printf '%s\n' "$OUT" | grep -q '^- Budget: build <= 40 tool calls' \
   && echo "  ✓ --brief Bounds carry the tool budget" \
   || { echo "  ✗ --brief Bounds missing the Budget line"; fail=$((fail+1)); }
@@ -2046,6 +2084,7 @@ else
   echo "  ✗ --brief left a space in the worktree name: $(printf '%s\n' "$SPOUT" | grep 'git worktree add')"; fail=$((fail+1))
 fi
 
+# @@SLICE@@
 # ── --brief: ## Proof (spec R3) — a task's Proof field, right after Command ──
 cat > "$TMP/brief-proof.md" <<'EOF'
 ### Task 1: with proof
@@ -2545,6 +2584,7 @@ else
 fi
 rm -rf "$BC"
 
+# @@SLICE@@
 # ── --brief contract labels : a multi-task label IS a tag for each task it names — tagfound=1, contributes nothing, and the role fallback never runs for those tasks ──
 BE=$(mktemp -d)
 cat > "$BE/plan.md" <<'PLAN'
@@ -3017,6 +3057,7 @@ else
 fi
 rm -rf "$HR"
 
+# @@SLICE@@
 # ── --brief Tier: the "High-risk surfaces touched" heading match is
 # case-insensitive — a plan headed "## High-Risk Surfaces Touched" still
 # tiers a task it names, same as the exact-case heading above. Task 1 is
@@ -3261,7 +3302,7 @@ Sequential — single owner.
 Default: stop.
 EOF
 OUT_PRE_BRIEF=$(bash "$LINT" --brief 1 "$TMP/fence-pre.md" 2>&1)
-if printf '%s\n' "$OUT_PRE_BRIEF" | grep -qF 'pre-field fenced note'; then
+if grep -qF 'pre-field fenced note' <<<"$OUT_PRE_BRIEF"; then
   echo "  ✓ plan-lint.sh --brief 1 keeps a fence that opens before the first field"
 else
   echo "  ✗ plan-lint.sh --brief 1 dropped a fence that opened before the first field: $OUT_PRE_BRIEF"; fail=$((fail+1))
@@ -3427,6 +3468,7 @@ else
   fi
 fi
 
+# @@SLICE@@
 # ── R2/R3 reviewers: every R2/R3 task is `none` (the track-end review covers it) ──
 # however many R2/R3 tasks the plan holds or how they depend on each other;
 # R1 stays none; the R4 Round 2 line names the widened class list.
@@ -3989,6 +4031,7 @@ if [ "$NBRC" -ne 0 ] && [ -z "$NBOUT" ] && grep -qF 'missing Files: Task 2: no f
   echo "  ✓ --brief on a Files-less task exits non-zero with the lint message, no brief"
 else echo "  ✗ Files-less task --brief (rc=$NBRC): $NBOUT / $(cat "$NF/err")"; fail=$((fail+1)); fi
 
+# @@SLICE@@
 # ── Do-not-touch prose lines never become forbidden paths ────────────────
 DP="$TMP/dnt"; mkdir -p "$DP"
 cat > "$DP/plan.md" <<'EOF'
@@ -4641,11 +4684,3 @@ else
   echo "  ✗ an aside or a note leaked a path rc=$WRPRC: $WRP / [$WRF1] / [$WRF2]"; fail=$((fail+1))
 fi
 rm -rf "$NS"
-
-if [ "$fail" -eq 0 ]; then
-  echo "  ✓ pass"
-  exit 0
-else
-  echo "  ✗ fail ($fail)"
-  exit 1
-fi
