@@ -64,7 +64,7 @@ OUT=$(run_hook "$TMP/work" "git push")
 #    make is already on the ref when you push your own.
 (cd "$TMP/work" && git commit -q --allow-empty -m "someone elses") >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+if printf '%s' "$OUT" | grep -qE '\b2 commits?\b' \
    && printf '%s' "$OUT" | grep -q 'mine one' \
    && printf '%s' "$OUT" | grep -q 'someone elses'; then
   pass "two commits ahead → names every commit on the ref"

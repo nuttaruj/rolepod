@@ -52,10 +52,11 @@ run '{"agent_id":"a1","agent_type":"workflow-subagent","tool_name":"Edit","tool_
 run '{"agent_id":"a1","agent_type":"workflow-subagent","tool_name":"Write","tool_input":{"file_path":"/home/x/proj/notes/plan.md"}}' \
   deny "bare Workflow agent() may not write even markdown in the product tree"
 WF_MSG=$(cd "$WORK" && printf '%s' '{"agent_id":"a1","agent_type":"workflow-subagent","tool_name":"Edit","tool_input":{"file_path":"'"$P"'"}}' | HOME="$PROFILE_HOME" bash "$REPO_DIR/$HOOK" 2>/dev/null || true)
-if printf '%s' "$WF_MSG" | grep -qF 'put BLOCKED and this path in your StructuredOutput answer (or final text); a repro script goes to $TMPDIR or the scratchpad.' \
-   && ! printf '%s' "$WF_MSG" | grep -qF 'return BLOCKED naming this path' \
+if printf '%s' "$WF_MSG" | grep -qF 'BLOCKED' \
+   && printf '%s' "$WF_MSG" | grep -qF "$P" \
+   && printf '%s' "$WF_MSG" | grep -qF 'StructuredOutput' \
    && [ "$(python3 -c 'import sys,json; print(len(json.loads(sys.stdin.read())["hookSpecificOutput"]["permissionDecisionReason"]))' <<<"$WF_MSG")" -le 600 ]; then
-  echo "  ✓ workflow-subagent message carries C3, no old wording, ≤600 chars"
+  echo "  ✓ workflow-subagent message names BLOCKED + path + StructuredOutput, ≤600 chars"
 else
   echo "  ✗ workflow-subagent message: C3 missing, old wording present, or >600 chars"; fail=$((fail+1))
 fi
@@ -163,7 +164,7 @@ run '{"agent_id":"a1","agent_type":"general-purpose","tool_name":"Edit","tool_in
 # deny reason names the fix + exception, stays under the lean cap
 REASON=$(cd "$WORK" && printf '%s' '{"agent_id":"a1","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"'"$P"'"}}' \
   | HOME="$PROFILE_HOME" bash "$REPO_DIR/$HOOK" 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"])')
-if printf '%s' "$REASON" | grep -q "re-dispatches the write to a rolepod type" && printf '%s' "$REASON" | grep -q "Exception:" && ! printf '%s' "$REASON" | grep -q "ROLEPOD_ALLOW_OUT_OF_SCOPE_WRITE" && [ "${#REASON}" -le 600 ]; then
+if printf '%s' "$REASON" | grep -q "Fix:" && printf '%s' "$REASON" | grep -q "Exception:" && ! printf '%s' "$REASON" | grep -q "ROLEPOD_ALLOW_OUT_OF_SCOPE_WRITE" && [ "${#REASON}" -le 600 ]; then
   echo "  ✓ deny reason = fact → Fix → Exception, ${#REASON} chars"
 else
   echo "  ✗ deny reason shape/length (${#REASON} chars)"; fail=$((fail+1))

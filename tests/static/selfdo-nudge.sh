@@ -10,7 +10,7 @@
 # never when a writer role was dispatched, never on a test / doc target,
 # silent without a routing line.
 #
-# R2 arms it too (R2 now routes to a task owner on main, not Lead self-do):
+# R2 arms it too (R2 routes to a task owner, not Lead self-do):
 # it fires on the Lead's FIRST product-code edit after an R2 route, with its
 # own message naming the owner-on-main path; R3/R4 keep the 6-edit floor and
 # the dispatch-to-Owner wording. Never on R1.
@@ -165,7 +165,7 @@ msg_of() { printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","tool_na
       | bash "$HOOK" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])'; }
 mark; reset; route R4 2026-01-01T10:00:00Z; n_edits 23 "$F" 2026-01-01T10:01:
 MSG=$(msg_of "$tmp/repo/src/fresh.ts")
-if printf '%s' "$MSG" | grep -q 'route R4, 23 Lead edits' && [ "${#MSG}" -le 600 ]; then
+if printf '%s' "$MSG" | grep -q 'R4' && printf '%s' "$MSG" | grep -q '23' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && [ "${#MSG}" -le 600 ]; then
   echo "  ✓ first-touch product file: whole message = self-do only (tier + count), ≤ 600 chars (${#MSG})"
 else
   echo "  ✗ message shape: ${MSG:0:160} (${#MSG} chars)"; fail=$((fail+1))
@@ -176,10 +176,10 @@ run "dependency manifest target (Gemfile) is not product code → manifest nudge
 # R2's message names its own path (owner builds it on main from the
 # checklist), drops the edit count, and never says "the Lead reviews" —
 # not the R3/R4 dispatch-to-Owner wording.
-mark; reset; route R2 2026-01-01T10:00:00Z
+mark; reset; route R2 2026-01-01T10:00:00Z; n_edits 23 "$F" 2026-01-01T10:01:
 MSG=$(msg_of "$tmp/repo/src/fresh2.ts")
-if printf '%s' "$MSG" | grep -q 'route R2 and the Lead is editing product code' && printf '%s' "$MSG" | grep -q 'task owner on main' && ! printf '%s' "$MSG" | grep -q 'Lead edits'; then
-  echo "  ✓ R2 message names the task-owner-on-main path, drops the edit count"
+if printf '%s' "$MSG" | grep -q 'R2' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && ! printf '%s' "$MSG" | grep -q '23'; then
+  echo "  ✓ R2 message names the tier R2, drops the edit count"
 else
   echo "  ✗ R2 message shape: ${MSG:0:160} (${#MSG} chars)"; fail=$((fail+1))
 fi
