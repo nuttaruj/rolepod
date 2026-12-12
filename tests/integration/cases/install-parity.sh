@@ -143,7 +143,7 @@ unset ROLEPOD_TARGET
 FAST="$TMP/fast-repo"
 mkdir -p "$FAST"
 # Only top-level entries git tracks: untracked machine state (.rolepod/, .codegraph/ ...) must not change this case's time or disk use.
-FAST_LIST="$(git -C "$REPO_DIR" ls-files | cut -d/ -f1 | sort -u | /usr/bin/grep -vx -e tests -e docs)"
+FAST_LIST="$(git -C "$REPO_DIR" ls-files | cut -d/ -f1 | sort -u | grep -vx -e tests -e docs)"
 echo "  overlay copy list: $(printf '%s' "$FAST_LIST" | tr '\n' ' ')"
 while IFS= read -r _e; do
   [ -e "$REPO_DIR/$_e" ] && cp -R "$REPO_DIR/$_e" "$FAST/"

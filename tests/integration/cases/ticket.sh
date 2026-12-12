@@ -9,7 +9,20 @@ fail=0
 unset ROLEPOD_REVIEW_AT   # an ambient value must not leak in; a case sets it with a prefix
 TMP=$(mktemp -d)
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "ticket: mktemp -d failed — refusing to run fixtures against an unresolved \$TMP" >&2; exit 1; }
-trap 'rm -rf "$TMP"' EXIT
+# The parallel groups are background subshells: on EXIT, INT or TERM (bash 3.2 skips an
+# EXIT-only trap on TERM) kill each one with its children, then drop $TMP.
+cleanup() {
+  local p kids
+  trap - EXIT INT TERM
+  for p in $(jobs -p); do
+    kids="$(pgrep -P "$p" 2>/dev/null)"
+    kill "$p" $kids 2>/dev/null
+  done
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 TICKET="$REPO_DIR/core/skills/implement-plan/scripts/ticket.sh"
@@ -71,6 +84,7 @@ EOF
 # subshell with its own fixtures under $TMP, its output in $TMP/g-<n>.out, its
 # exit status = its own fail count. The epilogue prints the outputs in file order.
 # A case that reads another section's fixture lives in that section's group.
+FR_PLAN0="$TMP/fixture-plan0.md"; cp "$FR/plan.md" "$FR_PLAN0"   # pristine copy for group 6
 ( # group 1 — start / integrate / finish
 # ticket.sh resolves the base checkout through `git rev-parse --show-toplevel`
 # (canonical, symlinks resolved), while $FR itself is the raw mktemp path —
@@ -459,7 +473,7 @@ exit "$fail"
 ) >"$TMP/g-1.out" 2>&1 &
 P1=$!
 ( # group 2 — status, log
-# status (S1) —`log --start` writes running, `log --sha` flips it done,
+# status (S1) — `log --start` writes running, `log --sha` flips it done,
 # `status` prints the block and writes nothing
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -2099,7 +2113,7 @@ wti_set() { ( cd "$1" && find . -type f ! -path './.git' ! -path './.git/*' | so
 wti_mode() { ls -ld "$1" | cut -c1-10; }
 mk_wti() { # $1 = dir — a per-task plan, ignore rules, ignored + untracked + tracked files, a .worktreeinclude
   mkrepo "$1"
-  cp "$FR/plan.md" "$1/plan.md"
+  cp "$FR_PLAN0" "$1/plan.md"
   printf '%s\n' '.env' 'secrets/' 'my secret.env' '*.key' 'other.txt' 'link.env' '.rolepod/' > "$1/.gitignore"
   printf 'COMMITTED\n' > "$1/tracked.env"
   ( cd "$1" && git add -A && git commit -q -m "plan and rules" )
@@ -2381,10 +2395,6 @@ fi
 exit "$fail"
 ) >"$TMP/g-6.out" 2>&1 &
 P6=$!
-# the real repo's HEAD and worktree registry stayed untouched — unconditional:
-# a fixture write that lands on the real repo instead of its own $TMP fixture
-# must never go unnoticed (2026-09-22: 4b6c061f, b258f2b9 — see the header).
-# ═══════════════════════════════════════════════════════════════════════
 
 # ═══════════════════════════════════════════════════════════════════════
 ( # group 7 — task records
@@ -2661,7 +2671,7 @@ exit "$fail"
 ) >"$TMP/g-7.out" 2>&1 &
 P7=$!
 ( # group 8 — review-diff, review-exclude, docs-default
-# review-diff (C67) —the frozen diff, H1 and the fix delta, own temp repo
+# review-diff (C67) — the frozen diff, H1 and the fix delta, own temp repo
 # ═══════════════════════════════════════════════════════════════════════
 echo "review-diff cases:"
 RD="$TMP/rd-repo"
@@ -3178,14 +3188,29 @@ else
   fail=$((fail+1))
 fi
 
-# The leak is a fixture worktree registered against the real repo, i.e. an entry under
-# $TMP (raw or canonical form); other sessions adding their own worktrees is not a leak.
+# The leak (2026-09-22) is a fixture's `start` run against the real checkout: it registers
+# a worktree and branch named after the fixture plan's feature under the real repo's
+# .worktrees/, outside $TMP. So the real registry must hold no entry under $TMP (raw or
+# canonical form) and none named after a feature this file's fixture plans carry; other
+# sessions adding their own worktrees is not a leak.
 TMP_REAL="$(cd "$TMP" && pwd -P)"
-REAL_WT_LEAKS="$(git -C "$REPO_DIR" worktree list --porcelain | grep -F -e "worktree $TMP/" -e "worktree $TMP_REAL/" || true)"
+FIX_FEATURES="$(find "$TMP" -name '*.md' -type f -exec grep -l '^### Task' {} + 2>/dev/null \
+  | while read -r fp; do
+      basename "$fp" .md | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//'   # a track plan's feature
+      sed -n 's/^# //p' "$fp" | head -n 1 | tr 'A-Z ' 'a-z-' | sed -E 's/-plan$//'   # a per-task plan's brief names it from the H1
+    done | sort -u | tr '\n' ' ')"
+REAL_WT_LEAKS="$(git -C "$REPO_DIR" worktree list --porcelain | awk -v t1="$TMP/" -v t2="$TMP_REAL/" -v feats="$FIX_FEATURES" '
+  BEGIN { n = split(feats, F, " ") }
+  /^worktree / { p = substr($0, 10)
+    if (index(p, t1) == 1 || index(p, t2) == 1) { print; next }
+    i = index(p, "/.worktrees/"); if (i) { b = substr(p, i + 12); sub(/\/.*/, "", b)
+      for (k = 1; k <= n; k++) if (F[k] != "" && (b == F[k] || index(b, F[k] "-") == 1)) { print; break } } }
+  /^branch refs\/heads\// { b = substr($0, 19)
+    for (k = 1; k <= n; k++) if (F[k] != "" && index(b, F[k] "/") == 1) { print; break } }')"
 if [ -z "$REAL_WT_LEAKS" ]; then
-  echo "  ✓ the real repo's worktree registry is unchanged"
+  echo "  ✓ the real repo's worktree registry holds no entry under \$TMP and none named after a fixture plan"
 else
-  echo "  ✗ the real repo's worktree registry lists a fixture worktree under \$TMP — registered against the real repo: $REAL_WT_LEAKS"
+  echo "  ✗ the real repo's worktree registry holds fixture entries (under \$TMP or named after a fixture plan): $REAL_WT_LEAKS"
   fail=$((fail+1))
 fi
 
