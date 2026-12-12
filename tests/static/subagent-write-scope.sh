@@ -58,7 +58,7 @@ if printf '%s' "$WF_MSG" | grep -qF 'BLOCKED' \
    && [ "$(python3 -c 'import sys,json; print(len(json.loads(sys.stdin.read())["hookSpecificOutput"]["permissionDecisionReason"]))' <<<"$WF_MSG")" -le 600 ]; then
   echo "  ✓ workflow-subagent message names BLOCKED + path + StructuredOutput, ≤600 chars"
 else
-  echo "  ✗ workflow-subagent message: C3 missing, old wording present, or >600 chars"; fail=$((fail+1))
+  echo "  ✗ workflow-subagent message: BLOCKED, path or StructuredOutput token missing, or >600 chars"; fail=$((fail+1))
 fi
 
 run '{"agent_id":"a1","agent_type":"rolepod:backend-developer","tool_name":"Edit","tool_input":{"file_path":"'"$P"'"}}' \

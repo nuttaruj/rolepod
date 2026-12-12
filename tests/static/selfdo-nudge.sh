@@ -165,7 +165,7 @@ msg_of() { printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","tool_na
       | bash "$HOOK" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])'; }
 mark; reset; route R4 2026-01-01T10:00:00Z; n_edits 23 "$F" 2026-01-01T10:01:
 MSG=$(msg_of "$tmp/repo/src/fresh.ts")
-if printf '%s' "$MSG" | grep -q 'R4' && printf '%s' "$MSG" | grep -q '23' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && [ "${#MSG}" -le 600 ]; then
+if printf '%s' "$MSG" | grep -qw 'R4' && printf '%s' "$MSG" | grep -qw '23' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && [ "${#MSG}" -le 600 ]; then
   echo "  ✓ first-touch product file: whole message = self-do only (tier + count), ≤ 600 chars (${#MSG})"
 else
   echo "  ✗ message shape: ${MSG:0:160} (${#MSG} chars)"; fail=$((fail+1))
@@ -178,7 +178,7 @@ run "dependency manifest target (Gemfile) is not product code → manifest nudge
 # not the R3/R4 dispatch-to-Owner wording.
 mark; reset; route R2 2026-01-01T10:00:00Z; n_edits 23 "$F" 2026-01-01T10:01:
 MSG=$(msg_of "$tmp/repo/src/fresh2.ts")
-if printf '%s' "$MSG" | grep -q 'R2' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && ! printf '%s' "$MSG" | grep -q '23'; then
+if printf '%s' "$MSG" | grep -qw 'R2' && printf '%s' "$MSG" | grep -q 'Fix:' && printf '%s' "$MSG" | grep -q 'Exception:' && ! printf '%s' "$MSG" | grep -qw '23'; then
   echo "  ✓ R2 message names the tier R2, drops the edit count"
 else
   echo "  ✗ R2 message shape: ${MSG:0:160} (${#MSG} chars)"; fail=$((fail+1))

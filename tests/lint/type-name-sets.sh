@@ -23,7 +23,7 @@ fail=0
 echo "── type-name-sets ──"
 
 # install.sh returns early when sourced; a subshell keeps its variables out of here.
-OLD_NAMES=$( (source "$ROOT/install.sh" >/dev/null 2>&1 </dev/null || true; printf '%s' "${OLD_ROLE_NAMES:-}") )
+OLD_NAMES=$(set --; unset OLD_ROLE_NAMES; source "$ROOT/install.sh" >/dev/null 2>&1 </dev/null || true; printf '%s' "${OLD_ROLE_NAMES:-}")
 
 out=$(ROOT="$ROOT" OLD_NAMES="$OLD_NAMES" python3 -I - <<'PYEOF'
 import ast, os, pathlib, re, sys
