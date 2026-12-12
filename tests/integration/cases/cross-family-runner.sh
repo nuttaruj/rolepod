@@ -33,16 +33,24 @@ RAN_SECTIONS=0
 # one, so any section passes alone under ROLEPOD_CASE and in any group. Balanced
 # by the per-section seconds (the slowest, poll interval, ~13 s, is the floor).
 # The table is positional (a section's place in the file): adding or moving a
-# section shifts it, which the parent catches (ran != total fails the run); an
-# unlisted position falls to group 8.
+# section shifts it, and an unlisted position falls to group 8, so the parent's
+# ran != total check cannot see a shifted map; it catches only a group that
+# skipped sections or reported none.
 # xfr_teardown <root>: a detached job runs in its own process group (set -m +
 # nohup) and outlives a TERM to the child, so before a sandbox is removed every
 # job group under <root>, and the recorded stub grandchildren, are killed.
+xfr_job_live() { # $1 = a job's pid file: 0 only for a job with no status whose pid is alive and still cross-family (cross-family.sh job_alive; a finished job's pid may be reused)
+  local p
+  [ -f "$1" ] && [ ! -f "$(dirname "$1")/status" ] || return 1
+  p=$(cat "$1" 2>/dev/null)
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$p" 2>/dev/null || return 1
+  ps -o command= -p "$p" 2>/dev/null | grep -q 'cross-family'
+}
 xfr_teardown() {
   local f p n=0
   for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
-    [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
-    case "$p" in ''|*[!0-9]*) continue ;; esac
+    xfr_job_live "$f" || continue; p=$(cat "$f")
     kill -TERM -- "-$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null
   done
   for f in "$1"/*/grandchild.* "$1"/grandchild.*; do
@@ -53,17 +61,13 @@ xfr_teardown() {
   while [ $n -lt 30 ]; do   # the runner's TERM trap stops its member, then exits (≤ ~1.5 s)
     p=""
     for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
-      [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
-      case "$p" in ''|*[!0-9]*) p=""; continue ;; esac
-      kill -0 "$p" 2>/dev/null && break
-      p=""
+      xfr_job_live "$f" && { p=$(cat "$f"); break; }
     done
     [ -z "$p" ] && break
     n=$((n+1)); sleep 0.1
   done
   for f in "$1"/*/.rolepod/evidence/external/jobs/*/pid; do
-    [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null)
-    case "$p" in ''|*[!0-9]*) continue ;; esac
+    xfr_job_live "$f" || continue; p=$(cat "$f")
     kill -KILL -- "-$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null
   done
 }

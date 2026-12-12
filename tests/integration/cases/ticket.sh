@@ -469,7 +469,8 @@ else
   echo "  ✗ start overwrote the task file"; fail=$((fail+1))
 fi
 
-exit "$fail"
+echo "$fail" > "$TMP/g-1.n"
+exit $((fail > 0))
 ) >"$TMP/g-1.out" 2>&1 &
 P1=$!
 ( # group 2 — status, log
@@ -1157,7 +1158,8 @@ else
   echo "  ✗ log mangled a backslash in the note"; grep -F 'bs0001' "$TMP/log-plan.md" >&2; fail=$((fail+1))
 fi
 
-exit "$fail"
+echo "$fail" > "$TMP/g-2.n"
+exit $((fail > 0))
 ) >"$TMP/g-2.out" 2>&1 &
 P2=$!
 ( # group 3 — log fence / block / agent rules
@@ -1493,7 +1495,8 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-exit "$fail"
+echo "$fail" > "$TMP/g-3.n"
+exit $((fail > 0))
 ) >"$TMP/g-3.out" 2>&1 &
 P3=$!
 ( # group 4 — log dedupe
@@ -1524,7 +1527,8 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-exit "$fail"
+echo "$fail" > "$TMP/g-4.n"
+exit $((fail > 0))
 ) >"$TMP/g-4.out" 2>&1 &
 P4=$!
 ( # group 5 — gate row, plan lock, base checkout
@@ -1782,7 +1786,8 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-exit "$fail"
+echo "$fail" > "$TMP/g-5.n"
+exit $((fail > 0))
 ) >"$TMP/g-5.out" 2>&1 &
 P5=$!
 ( # group 6 — tracks
@@ -2392,7 +2397,8 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-exit "$fail"
+echo "$fail" > "$TMP/g-6.n"
+exit $((fail > 0))
 ) >"$TMP/g-6.out" 2>&1 &
 P6=$!
 
@@ -2667,7 +2673,8 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-exit "$fail"
+echo "$fail" > "$TMP/g-7.n"
+exit $((fail > 0))
 ) >"$TMP/g-7.out" 2>&1 &
 P7=$!
 ( # group 8 — review-diff, review-exclude, docs-default
@@ -3169,7 +3176,8 @@ else
   echo "  ✗ docs-default ignored log printed a docs: line: [$DDI_LOGS]"; fail=$((fail+1))
 fi
 
-exit "$fail"
+echo "$fail" > "$TMP/g-8.n"
+exit $((fail > 0))
 ) >"$TMP/g-8.out" 2>&1 &
 P8=$!
 
@@ -3177,7 +3185,10 @@ P8=$!
 for gn in 1 2 3 4 5 6 7 8; do
   eval "wait \$P$gn"; grc=$?
   cat "$TMP/g-$gn.out"
-  fail=$((fail+grc))
+  gn_fail=$(cat "$TMP/g-$gn.n" 2>/dev/null || echo 0)
+  # a group that died before writing its count (unbound variable) is one failure
+  if [ "$grc" -ne 0 ] && [ "$gn_fail" -eq 0 ]; then gn_fail=1; fi
+  fail=$((fail+gn_fail))
 done
 
 REAL_HEAD_AFTER="$(git -C "$REPO_DIR" rev-parse HEAD)"

@@ -82,6 +82,7 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${HB_GROUP:-}" ]; then
     hb_pids+=("$!"); g=$((g+1))
   done
   for g in "${hb_pids[@]}"; do wait "$g" || true; done
+  hb_pids=()   # reaped: EXIT must not signal recycled pids
   hb_ran=0; hb_total=0; g=1
   while [ "$g" -le "$HB_GROUPS" ]; do
     cat "$HB_OUT/g-$g.out"
@@ -95,7 +96,7 @@ if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${HB_GROUP:-}" ]; then
   done
   ledger_check
   echo "  · $hb_ran of $hb_total sections ran"
-  if [ "$hb_total" -eq 0 ] || [ "$hb_ran" -ne "$hb_total" ]; then   # a section the group map lost
+  if [ "$hb_total" -eq 0 ] || [ "$hb_ran" -ne "$hb_total" ]; then   # a group that skipped sections or reported none (the map itself cannot lose one: * falls to group 1)
     echo "  ✗ the groups ran $hb_ran of $hb_total sections"; fail=$((fail+1))
   fi
   if [ "$fail" -eq 0 ]; then echo "  ✓ pass"; exit 0; fi

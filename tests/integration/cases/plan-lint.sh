@@ -60,8 +60,8 @@ LINT="${PLAN_LINT_UNDER_TEST:-$REPO_DIR/core/skills/write-plan/scripts/plan-lint
 if [ -z "${PL_CHILD:-}" ]; then
   # Parent: cut $SELF into one child script per slice, run them together, print their
   # output in order and sum the failed checks each child wrote to its .fail file.
-  PRE=$(/usr/bin/grep -n '^# @@PRELUDE-END@@' "$SELF" | head -1 | cut -d: -f1)
-  NSLICE=$(/usr/bin/grep -c '^# @@SLICE@@' "$SELF")
+  PRE=$(grep -n '^# @@PRELUDE-END@@' "$SELF" | head -1 | cut -d: -f1)
+  NSLICE=$(grep -c '^# @@SLICE@@' "$SELF")
   pids=()
   for ((k=1; k<=NSLICE; k++)); do
     { head -n "$PRE" "$SELF"; awk -v k="$k" '/^# @@SLICE@@/{c++; next} c==k' "$SELF"
@@ -77,6 +77,7 @@ if [ -z "${PL_CHILD:-}" ]; then
     if [ "$crc" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
     fail=$((fail+n))
   done
+  pids=()   # reaped: EXIT must not signal recycled pids
   if [ "$fail" -eq 0 ]; then
     echo "  ✓ pass"
     exit 0
