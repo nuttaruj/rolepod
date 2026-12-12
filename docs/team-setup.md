@@ -111,6 +111,8 @@ A thread is a second conversation of the same agent: its own context, but the ag
 - Only the main thread edits the plan. Any other thread writes its own report file only.
 - Never open more threads at once than the host allows.
 
+On a host that runs Claude Code itself (a claude.ai project with threads, a cloud session), the hooks do run, and the session sees `Surface: cloud`. The roles then come from `skills/using-rolepod/references/host-sessions.md`: the coordinator briefs threads and never edits code; each thread is the Lead of its own branch; a thread's helpers are one level deep, so the thread Lead runs the review itself.
+
 ## (e) What is absent here
 
 1. Hook gates do not run. Nothing stops a commit or a write outside a brief. Check each pull request by reading it, and run the checks by hand.
