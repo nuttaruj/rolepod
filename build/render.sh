@@ -253,6 +253,8 @@ render_claude() {
   # core/fragments/.
   render_template "$REPO_DIR/hooks/always-on-core.md.tmpl" \
     "$plugin_dst/hooks/always-on-core.md"
+  render_template "$REPO_DIR/hooks/always-on-core-cloud.md.tmpl" \
+    "$plugin_dst/hooks/always-on-core-cloud.md"
   [ -d "$REPO_DIR/hooks/lib" ] && cp -R "$REPO_DIR/hooks/lib" "$plugin_dst/hooks/"
   chmod +x "$plugin_dst/hooks/"*.sh 2>/dev/null || true
 }

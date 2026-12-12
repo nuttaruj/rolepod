@@ -94,7 +94,7 @@ def _fleet_key(ti, script):
     import hashlib
     return "sha:" + hashlib.sha1(script.encode("utf-8", "ignore")).hexdigest()[:12]
 
-def _log_gate(ti, script, lead, cls, n_calls, verdict, stages=None):
+def _log_gate(ti, script, lead, cls, n_calls, verdict, stages=None, action="deny"):
     root = _git_root()
     if not root:
         return
@@ -103,7 +103,7 @@ def _log_gate(ti, script, lead, cls, n_calls, verdict, stages=None):
         os.makedirs(os.path.join(root, ".rolepod", "evidence"), exist_ok=True)
         line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                 "phase": "dispatch-gate", "cli": "claude", "tool": "Workflow",
-                "provenance": "hook-gate", "action": "deny",
+                "provenance": "hook-gate", "action": action,
                 "name": _fleet_key(ti, script),
                 "agent_calls": n_calls, "lead_model": lead or "unknown", "lead_class": cls,
                 "reason": verdict, "stages": stages or []}
@@ -275,13 +275,20 @@ elif bare_writer:
 ACT = {"bare-fanout": os.environ.get("RP_ACT_BF"), "strong-fanout": os.environ.get("RP_ACT_SF"),
        "bare-writer": os.environ.get("RP_ACT_BW")}
 # The verdict labels are the gate ids; a combined verdict denies when any of
-# its gates denies. The table has no warn form for these three gates.
+# its gates denies. On the cloud surface the three gates warn: the call runs
+# and the reason rides along as context.
 if verdict and any(ACT.get(v) == "deny" for v in verdict.split("+")):
     _log_gate(ti, script, lead, cls, n_calls, verdict, sorted(set(stages)))
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": reason_txt}}, ensure_ascii=False))
+    sys.exit(0)
+if verdict and any(ACT.get(v) == "warn" for v in verdict.split("+")):
+    _log_gate(ti, script, lead, cls, n_calls, verdict, sorted(set(stages)), action="warn")
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "additionalContext": "WARNING: (cloud surface: the call runs) " + reason_txt}}, ensure_ascii=False))
     sys.exit(0)
 sys.exit(0)
 ' 2>/dev/null || true

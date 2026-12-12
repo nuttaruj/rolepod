@@ -15,6 +15,10 @@
 #
 # Each command exits 0 on pass/skip and non-zero only on hard fail.
 
+# Tests run as on a local machine: a cloud host (CLAUDE_CODE_REMOTE=true) or a
+# forced surface would switch SessionStart to the cloud core. Surface cases set them per call.
+unexport CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
+
 .PHONY: test test-static lint test-integration test-all render install doctor help version-bump
 
 help:

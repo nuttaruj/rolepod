@@ -6,6 +6,11 @@
 #   bash tests/integration/run.sh install-parity # one case
 set -euo pipefail
 
+# Every case runs as on a local machine: a cloud host (CLAUDE_CODE_REMOTE=true)
+# or a forced surface would switch SessionStart to the cloud core. A case that
+# tests the surface sets these per call.
+unset CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CASES_DIR="$SCRIPT_DIR/cases"
 ONE_CASE="${1:-}"

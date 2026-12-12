@@ -19,7 +19,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CORE_FILE="$SCRIPT_DIR/always-on-core.md"
+# Surface (session-start.sh passes ROLEPOD_SESSION_SURFACE): cloud → the short
+# cloud core (host rules win, code-in-a-repo scope, role from the host); off →
+# no core at all; local or unset → the full core, byte for byte.
+case "${ROLEPOD_SESSION_SURFACE:-local}" in
+  off) cat >/dev/null 2>&1 || true; exit 0 ;;
+  cloud) CORE_FILE="$SCRIPT_DIR/always-on-core-cloud.md" ;;
+  *) CORE_FILE="$SCRIPT_DIR/always-on-core.md" ;;
+esac
 
 # Drain stdin so the hook does not block; input is unused.
 cat >/dev/null 2>&1 || true
