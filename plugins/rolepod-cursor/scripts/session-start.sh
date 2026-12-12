@@ -20,6 +20,7 @@ case "$CLI" in claude|codex|cursor|antigravity|opencode) ;; *) CLI=unknown ;; es
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _rcfg="$HOOK_DIR/lib"
 . "$_rcfg/session-mode.sh"
+[ -f "$_rcfg/surface.sh" ] && . "$_rcfg/surface.sh"
 INPUT=$(cat 2>/dev/null || echo '{}')
 META=$(printf '%s' "$INPUT" | python3 -I -c 'import json,os,sys
 try: d=json.load(sys.stdin)
@@ -37,7 +38,7 @@ export ROLEPOD_PROJECT_ROOT="$CWD"
 if [ "$REUSE" -eq 1 ] || [ "$EVENT_SOURCE" = compact ]; then
   rolepod_session_profile_load "$INPUT" "$CLI"
 else
-  unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE
+  unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE ROLEPOD_SESSION_SURFACE
   READER="$_rcfg/rolepod_config.py"
   [ -f "$READER" ] || READER="$HOOK_DIR/rolepod_config.py"
   # Create-only global defaults remain a startup exception. It does not parse
@@ -51,11 +52,14 @@ else
       source=project|source=global|source=default) SOURCE=${line#source=} ;;
     esac
   done <<< "$RESOLVED"
-  rolepod_session_profile_apply "$MODE" "$SOURCE"
+  ROLEPOD_RESOLVED_SURFACE=local
+  type rolepod_surface_resolve >/dev/null 2>&1 && rolepod_surface_resolve "$RESOLVED"
+  SURFACE=$ROLEPOD_RESOLVED_SURFACE
+  rolepod_session_profile_apply "$MODE" "$SOURCE" "$SURFACE"
   if [ -n "$SESSION_ID" ]; then
-    rolepod_session_profile_store "$CLI" "$SESSION_ID" "$MODE" "$SOURCE" || rolepod_session_profile_apply lite uncaptured
+    rolepod_session_profile_store "$CLI" "$SESSION_ID" "$MODE" "$SOURCE" "$SURFACE" || rolepod_session_profile_apply lite uncaptured "$SURFACE"
   else
-    rolepod_session_profile_apply lite uncaptured
+    rolepod_session_profile_apply lite uncaptured "$SURFACE"
   fi
 fi
 
@@ -83,10 +87,10 @@ PART_CORE=""
 PART_LOCK=""
 PART_SYNC=""
 if [ "$CLI" = claude ] && [ -f "$HOOK_DIR/always-on-loader.sh" ]; then
-  PART_CORE=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" bash "$HOOK_DIR/always-on-loader.sh" 2>/dev/null || true)
+  PART_CORE=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_SESSION_SURFACE="$ROLEPOD_SESSION_SURFACE" bash "$HOOK_DIR/always-on-loader.sh" 2>/dev/null || true)
 fi
-PART_CONTEXT=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" bash "$HOOK_DIR/project-context-loader.sh" 2>/dev/null || true)
-PART_LOCK=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" bash "$HOOK_DIR/session-lifecycle.sh" --lock --cli "$CLI" 2>/dev/null || true)
+PART_CONTEXT=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_SESSION_SURFACE="$ROLEPOD_SESSION_SURFACE" bash "$HOOK_DIR/project-context-loader.sh" 2>/dev/null || true)
+PART_LOCK=$(printf '%s' "$INPUT" | ROLEPOD_SESSION_CLI="$CLI" ROLEPOD_SESSION_ID="$SESSION_ID" ROLEPOD_SESSION_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_SESSION_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_SESSION_SURFACE="$ROLEPOD_SESSION_SURFACE" bash "$HOOK_DIR/session-lifecycle.sh" --lock --cli "$CLI" 2>/dev/null || true)
 if [ "$CLI" = codex ]; then
   if [ -z "$SYNC" ]; then
     [ -f "$HOOK_DIR/agent-sync.sh" ] && SYNC="$HOOK_DIR/agent-sync.sh"
@@ -99,9 +103,18 @@ fi
 
 # SessionStart exposes one output object; combine supported advisory context
 # from the sequential shared handlers, in every mode.
-ROLEPOD_STARTUP_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_STARTUP_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_STARTUP_CORE="$PART_CORE" ROLEPOD_STARTUP_CONTEXT="$PART_CONTEXT" ROLEPOD_STARTUP_LOCK="$PART_LOCK" ROLEPOD_STARTUP_SYNC="$PART_SYNC" python3 -I -c '
+ROLEPOD_STARTUP_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_STARTUP_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_STARTUP_SURFACE="$ROLEPOD_SESSION_SURFACE" ROLEPOD_STARTUP_PLUGIN_JSON="$HOOK_DIR/../.claude-plugin/plugin.json" ROLEPOD_STARTUP_CORE="$PART_CORE" ROLEPOD_STARTUP_CONTEXT="$PART_CONTEXT" ROLEPOD_STARTUP_LOCK="$PART_LOCK" ROLEPOD_STARTUP_SYNC="$PART_SYNC" python3 -I -c '
 import json, os
-parts = ["Active Rolepod workflow profile: %s (source: %s). This profile is fixed for this session; restart or open a new session to apply configuration changes." % (os.environ.get("ROLEPOD_STARTUP_MODE", "lite"), os.environ.get("ROLEPOD_STARTUP_SOURCE", "uncaptured"))]
+surface = os.environ.get("ROLEPOD_STARTUP_SURFACE", "local")
+extra = ""
+if surface in ("cloud", "off"):
+    try:
+        with open(os.environ.get("ROLEPOD_STARTUP_PLUGIN_JSON", "")) as f:
+            version = str(json.load(f).get("version") or "unknown")
+    except Exception:
+        version = "unknown"
+    extra = " Surface: %s. Plugin version: %s." % (surface, version)
+parts = ["Active Rolepod workflow profile: %s (source: %s).%s This profile is fixed for this session; restart or open a new session to apply configuration changes." % (os.environ.get("ROLEPOD_STARTUP_MODE", "lite"), os.environ.get("ROLEPOD_STARTUP_SOURCE", "uncaptured"), extra)]
 for key in ("ROLEPOD_STARTUP_CORE", "ROLEPOD_STARTUP_CONTEXT", "ROLEPOD_STARTUP_LOCK", "ROLEPOD_STARTUP_SYNC"):
     value = os.environ.get(key, "").strip()
     if not value:

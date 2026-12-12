@@ -26,12 +26,14 @@ rolepod_session_profile_path() {
 }
 
 rolepod_session_profile_apply() {
-  local mode=${1:-lite} source=${2:-uncaptured}
+  local mode=${1:-lite} source=${2:-uncaptured} surface=${3-${ROLEPOD_SESSION_SURFACE:-local}}
   case "$mode" in lite|standard|full) ;; *) mode=lite; source=uncaptured ;; esac
   case "$source" in project|global|default|uncaptured) ;; *) source=uncaptured ;; esac
+  case "$surface" in local|cloud|off) ;; *) surface=local ;; esac
   ROLEPOD_SESSION_MODE=$mode
   ROLEPOD_SESSION_SOURCE=$source
-  export ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE
+  ROLEPOD_SESSION_SURFACE=$surface
+  export ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE ROLEPOD_SESSION_SURFACE
 }
 
 # rolepod_gate_action <gate-id> -> deny|warn|silent for the session mode.
@@ -53,14 +55,15 @@ rolepod_gate_action() {
 }
 
 rolepod_session_profile_store() {
-  local cli=${1:-} sid=${2:-} mode=${3:-standard} source=${4:-uncaptured} path dir tmp
+  local cli=${1:-} sid=${2:-} mode=${3:-standard} source=${4:-uncaptured} surface=${5:-local} path dir tmp
   path=$(rolepod_session_profile_path "$cli" "$sid") || return 1
   case "$mode" in lite|standard|full) ;; *) return 1 ;; esac
   case "$source" in project|global|default|uncaptured) ;; *) source=uncaptured ;; esac
+  case "$surface" in local|cloud|off) ;; *) surface=local ;; esac
   dir=${path%/*}
   (umask 077; mkdir -p "$dir" && chmod 700 "${dir%/*}" "$dir") 2>/dev/null || return 1
   tmp="$dir/.${sid}.$$.tmp"
-  (umask 077; printf '%s\n%s\n' "$mode" "$source" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
+  (umask 077; printf '%s\n%s\n%s\n' "$mode" "$source" "$surface" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
   return 0
 }
 
@@ -77,7 +80,7 @@ rolepod_session_native_profile() {
 }
 
 rolepod_session_profile_load() {
-  local json=${1:-} cli=${2:-${ROLEPOD_SESSION_CLI:-unknown}} sid path mode source native_id=${ROLEPOD_SESSION_ID:-}
+  local json=${1:-} cli=${2:-${ROLEPOD_SESSION_CLI:-unknown}} sid path mode source surface native_id=${ROLEPOD_SESSION_ID:-}
   if [[ "$cli" = unknown || -z "$cli" ]]; then
     if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then cli=claude
     elif [[ "${CODEX_THREAD_ID:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]]; then cli=codex
@@ -86,7 +89,7 @@ rolepod_session_profile_load() {
   mode=${ROLEPOD_SESSION_MODE:-}
   source=${ROLEPOD_SESSION_SOURCE:-}
   case "$mode" in lite|standard|full)
-    rolepod_session_profile_apply "$mode" "${source:-uncaptured}"
+    rolepod_session_profile_apply "$mode" "${source:-uncaptured}" "${ROLEPOD_SESSION_SURFACE:-local}"
     return 0
   esac
   rolepod_session_id_from_input "$json"
@@ -99,9 +102,10 @@ rolepod_session_profile_load() {
     {
       IFS= read -r mode || true
       IFS= read -r source || true
+      IFS= read -r surface || true
     } < "$path"
-    rolepod_session_profile_apply "$mode" "$source"
+    rolepod_session_profile_apply "$mode" "$source" "$surface"
     return 0
   fi
-  rolepod_session_profile_apply lite uncaptured
+  rolepod_session_profile_apply lite uncaptured local
 }

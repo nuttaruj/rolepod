@@ -8,7 +8,10 @@ Usage (run as `python3 -I hooks/lib/rolepod_config.py <cmd>`):
          `wrote <path> (<missing|unreadable|old format>)` only when it wrote
   mode   prints stable key=value metadata for the effective workflow profile,
          ending in review-at=<local|pr> (env ROLEPOD_REVIEW_AT, then
-         workflow.review in the project file, then the global file, then local)
+         workflow.review in the project file, then the global file, then local),
+         then, only when a config sets a top-level `surface`, surface-config=
+         <local|cloud|off> and one surface-invalid=<project|global>:<raw> per
+         invalid value (surface.sh reads these; no key adds no line)
   shell  prints two lines: gates=<off|soft|hard>  nudge=<on|off>
   pool   prints key=value lines: enabled=on|off, configured=yes|no (no = no
          `pool` key at all), then review= consult= critique=
@@ -144,6 +147,24 @@ def review_at(project, global_cfg):
     return "local"
 
 
+def surface_lines(project, global_cfg):
+    """Top-level `surface` key, project file then global file. Prints
+    `surface-config=<value>` for the first valid local|cloud|off and one
+    `surface-invalid=<source>:<raw>` per invalid value met before it; a config
+    with no surface key adds no line. The caller (surface.sh) owns the order
+    against the env and CLAUDE_CODE_REMOTE, and the warning text."""
+    out = []
+    for source, cfg in (("project", project), ("global", global_cfg)):
+        if cfg.get("__broken__") or "surface" not in cfg:
+            continue
+        v = cfg["surface"]
+        if v in ("local", "cloud", "off"):
+            out.append("surface-config=" + v)
+            break
+        out.append("surface-invalid=%s:%s" % (source, clean(v if isinstance(v, str) else json.dumps(v)) or ""))
+    return out
+
+
 def effective(project, global_cfg):
     mode, source, modern = selected_mode(project, global_cfg)
     gates_value, nudge_value = {"lite": ("off", "on"), "standard": ("soft", "on"), "full": ("hard", "on")}[mode]
@@ -277,6 +298,7 @@ def main(argv):
             lines = ["mode=" + mode, "source=" + source, "modern=" + ("yes" if modern else "no"), "gates=" + gate_value, "nudge=" + nudge_value, "review=" + review_value, "review-source=" + review_source]
             if cmd == "mode":
                 lines.append("review-at=" + review_at(project, cfg))
+                lines.extend(surface_lines(project, cfg))
             if cmd == "shell":
                 lines = lines[3:5]
         else:
