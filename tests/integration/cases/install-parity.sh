@@ -134,6 +134,26 @@ else
 fi
 unset ROLEPOD_TARGET
 
+# ─── Overlay repo: render once, install many ────────────────────────────
+# Every install.sh run re-renders (~0.5 s of a ~1 s install) and the sections
+# below run ~30 installs, so render cost was the bulk of this file's time. The
+# real install above stays the smoke (render + copy end to end); from here the
+# installs run from a copy of the repo that is rendered once, with a no-op
+# build/render.sh, so each one measures only what install.sh itself does.
+FAST="$TMP/fast-repo"
+mkdir -p "$FAST"
+# Only top-level entries git tracks: untracked machine state (.rolepod/, .codegraph/ ...) must not change this case's time or disk use.
+FAST_LIST="$(git -C "$REPO_DIR" ls-files | cut -d/ -f1 | sort -u | /usr/bin/grep -vx -e tests -e docs)"
+echo "  overlay copy list: $(printf '%s' "$FAST_LIST" | tr '\n' ' ')"
+while IFS= read -r _e; do
+  [ -e "$REPO_DIR/$_e" ] && cp -R "$REPO_DIR/$_e" "$FAST/"
+done <<< "$FAST_LIST"
+bash "$FAST/build/render.sh" --target=all > "$TMP/fast-render.log" 2>&1 || { echo "  ✗ overlay render failed (see $TMP/fast-render.log)"; exit 1; }
+printf '#!/bin/bash\nexit 0\n' > "$FAST/build/render.sh"
+REAL_REPO_DIR="$REPO_DIR"
+REPO_DIR="$FAST"
+cd "$REPO_DIR"
+
 # ─── Claude project (--scope=project) ───────────────────────────────────
 # Project target ($PWD/.claude) diverges from ~/.claude → same filesystem-only
 # plugin-tree copy as the temp-target global path.
@@ -502,7 +522,7 @@ cmp -s "$TMP/dc.keep" "$DC1/.rolepod/config.json" || { echo "  ✗ create-only i
 # The "non-temp" test is install.sh's own temp-HOME list: a clone under /tmp (or a
 # TMPDIR checkout) is not non-temp, so take the first candidate the list rejects.
 NT_HOME=""
-for nt_base in "$REPO_DIR" /var/tmp "$REPO_DIR/.."; do
+for nt_base in "$REAL_REPO_DIR" /var/tmp "$REAL_REPO_DIR/.."; do
   case "$nt_base" in "${TMPDIR:-/tmp}"*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) continue ;; esac
   [ -d "$nt_base" ] && [ -w "$nt_base" ] && { NT_HOME="$nt_base/.test-nontemp-home"; break; }
 done
