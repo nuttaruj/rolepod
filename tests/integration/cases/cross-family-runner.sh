@@ -665,6 +665,10 @@ rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill "" 2>&1) || rc=$?
 check "--kill with an empty job id → usage error exit 2, and no status file lands in the jobs dir" "[ $rc -eq 2 ] && [ ! -e '$SQ/.rolepod/evidence/external/jobs/status' ]"
 rc=0; out=$(cd "$SQ" && bash "$RUNNER" --kill ".." 2>&1) || rc=$?
 check "--kill .. → usage error exit 2, and no status file lands in the external dir" "[ $rc -eq 2 ] && [ ! -e '$SQ/.rolepod/evidence/external/status' ]"
+for _cid in "" . .. a/b; do
+  rc=0; out=$(cd "$SQ" && bash "$RUNNER" --collect "$_cid" --timeout 5 2>&1) || rc=$?
+  check "--collect '$_cid' → usage error exit 2 naming --collect, no wait on a status" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q -- '--collect needs a job id' && ! printf '%s' \"\$out\" | grep -q 'died without a status'"
+done
 cd "$REPO"
 
 # ── provenance labels + oversized-diff notice (v2.100.0) ──────────────────

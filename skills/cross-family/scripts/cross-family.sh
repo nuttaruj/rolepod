@@ -160,6 +160,9 @@ job_alive() { # $1 job dir → 0 when the recorded pid is alive AND is still thi
   ps -o command= -p "$_p" 2>/dev/null | grep -q 'cross-family' || return 1
 }
 job_status() { _v=$(cat "$1/status" 2>/dev/null); is_num "$_v" && echo "$_v" || echo 3; }
+need_job_id() { # $1 flag, $2 id → usage error exit 2 unless the id names one dir directly under the jobs dir
+  case "$2" in ''|.|..|*/*) echo "cross-family: $1 needs a job id (not empty, '.', '..' or containing '/')" >&2; exit 2 ;; esac
+}
 if [ "$MODE" = "jobs" ]; then
   [ -d "$JOBS" ] || { echo "no cross-family jobs under $JOBS"; exit 0; }
   for d in "$JOBS"/*/; do
@@ -172,7 +175,7 @@ if [ "$MODE" = "jobs" ]; then
   exit 0
 fi
 if [ "$MODE" = "kill" ]; then
-  case "$KILL_ID" in ''|.|..|*/*) echo "cross-family: --kill needs a job id (not empty, '.', '..' or containing '/')" >&2; exit 2 ;; esac
+  need_job_id --kill "$KILL_ID"
   d="$JOBS/$KILL_ID"; [ -d "$d" ] || { echo "cross-family: no job $KILL_ID under $JOBS" >&2; exit 2; }
   if [ -f "$d/status" ]; then echo "ROLEPOD-XFAM job=$KILL_ID already finished (exit $(job_status "$d"))"; exit 0; fi
   _kp=$(cat "$d/pid" 2>/dev/null)
@@ -186,6 +189,7 @@ if [ "$MODE" = "kill" ]; then
   exit 0
 fi
 if [ "$MODE" = "collect" ]; then
+  need_job_id --collect "$COLLECT_ID"
   d="$JOBS/$COLLECT_ID"; [ -d "$d" ] || { echo "cross-family: no job $COLLECT_ID under $JOBS" >&2; exit 2; }
   W="${FLAG_TIMEOUT:-7200}"; s=$SECONDS   # one wake-up: the wait matches the detached review cap (v2.129.1), so a long codex run needs no second --collect
   while [ ! -f "$d/status" ]; do
