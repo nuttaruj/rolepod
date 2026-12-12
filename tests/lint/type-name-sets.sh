@@ -1,13 +1,18 @@
 #!/bin/bash
 # Regression test — the agent-type name sets stay in step with core/agents/.
-# The types are the file stems of core/agents/*.md. Every other list that
-# names them is read as TEXT (never imported or executed) and compared:
-#   hooks/lib/session_state.py          TIER_PINNED_AGENTS == types
-#   core/skills/rolepod-stats/scripts/stats.sh   TYPES == types, LEGACY_TYPE values in types
-#   hooks/subagent-write-scope.sh       TEST_ONLY, READ_ONLY (+ session_state WRITER_ROLE_AGENTS)
-#                                       pairwise disjoint, union == types
-#   install.sh                          OLD_ROLE_NAMES shares no name with types
-# TYPE_SETS_ROOT overrides the repo root so a mutation can run on a copy.
+# The types are the file stems of core/agents/*.md. Each list that names them
+# is read the cheapest faithful way and compared:
+#   hooks/lib/session_state.py          IMPORTED (python module, no side effects):
+#                                       TIER_PINNED_AGENTS == types, and WRITER_ROLE_AGENTS
+#   install.sh                          SOURCED in a subshell (it returns early when
+#                                       sourced): OLD_ROLE_NAMES shares no name with types
+#   core/skills/rolepod-stats/scripts/stats.sh   TEXT (a shell script that cannot be
+#                                       imported without running): TYPES == types,
+#                                       LEGACY_TYPE values in types
+#   hooks/subagent-write-scope.sh       TEXT (a hook that runs on source): TEST_ONLY, READ_ONLY
+#                                       (+ WRITER_ROLE_AGENTS) pairwise disjoint, union == types
+# TYPE_SETS_ROOT overrides the repo root (import and source both read it) so a
+# mutation can run on a copy.
 #
 # Wired into `make test-static`.
 set -euo pipefail
@@ -17,10 +22,15 @@ fail=0
 
 echo "── type-name-sets ──"
 
-out=$(ROOT="$ROOT" python3 - <<'PYEOF'
-import ast, os, pathlib, re
+# install.sh returns early when sourced; a subshell keeps its variables out of here.
+OLD_NAMES=$(set --; unset OLD_ROLE_NAMES; source "$ROOT/install.sh" >/dev/null 2>&1 </dev/null || true; printf '%s' "${OLD_ROLE_NAMES:-}")
 
+out=$(ROOT="$ROOT" OLD_NAMES="$OLD_NAMES" python3 -I - <<'PYEOF'
+import ast, os, pathlib, re, sys
+
+sys.dont_write_bytecode = True
 root = pathlib.Path(os.environ["ROOT"])
+sys.path.insert(0, str(root / "hooks/lib"))
 
 def read(rel):
     return (root / rel).read_text()
@@ -65,7 +75,11 @@ SS = "hooks/lib/session_state.py"
 ST = "core/skills/rolepod-stats/scripts/stats.sh"
 WS = "hooks/subagent-write-scope.sh"
 
-check("TIER_PINNED_AGENTS == types", SS, lambda: eqtypes(literal(SS, "TIER_PINNED_AGENTS", "{", "}")))
+def ss_set(name):
+    import session_state
+    return getattr(session_state, name)
+
+check("TIER_PINNED_AGENTS == types", SS, lambda: eqtypes(ss_set("TIER_PINNED_AGENTS")))
 check("TYPES == types", ST, lambda: eqtypes(literal(ST, "TYPES", "{", "}")))
 
 def legacy():
@@ -77,7 +91,7 @@ def disjoint():
     sets = {
         "TEST_ONLY": set(literal(WS, "TEST_ONLY", "(", ")")),
         "READ_ONLY": set(literal(WS, "READ_ONLY", "(", ")")),
-        "WRITER_ROLE_AGENTS": set(literal(SS, "WRITER_ROLE_AGENTS", "{", "}")),
+        "WRITER_ROLE_AGENTS": set(ss_set("WRITER_ROLE_AGENTS")),
     }
     names = sorted(sets)
     for i, a in enumerate(names):
@@ -89,10 +103,10 @@ def disjoint():
 check("TEST_ONLY / READ_ONLY / WRITER_ROLE_AGENTS disjoint, union == types", WS, disjoint)
 
 def retired():
-    m = re.search(r'^OLD_ROLE_NAMES="([^"]*)"', read("install.sh"), re.M)
-    if not m:
-        raise ValueError("no OLD_ROLE_NAMES assignment")
-    both = sorted(set(m.group(1).split()) & types)
+    names = os.environ["OLD_NAMES"].split()
+    if not names:
+        raise ValueError("sourcing install.sh gave no OLD_ROLE_NAMES")
+    both = sorted(set(names) & types)
     return "retired names overlap current types: %s" % both if both else ""
 check("OLD_ROLE_NAMES shares no name with types", "install.sh", retired)
 PYEOF
