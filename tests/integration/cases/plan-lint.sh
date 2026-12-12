@@ -591,39 +591,32 @@ RC=0; OUT=$(bash "$LINT" "$TMP/g-none.md" 2>&1) || RC=$?
   && echo "  ✓ plan-lint.sh advises (not fails) a legacy plan with no Blocked by at all" \
   || { echo "  ✗ legacy plan handling: rc=$RC $OUT"; fail=$((fail+1)); }
 
-# ── A task block shaped like the plan template: lint passes, --brief carries each label ──
-cat > "$TMP/tpl-shape.md" <<'EOF'
-# Plan
-
-## Tracks
-- a — one: Task 1 · branch tpl/a-one
-
-## Tasks
-
-### Task 1: build the thing
-- **Delivers:** the thing works
-- **Blocked by:** none
-- **Track:** a
-- [ ] **Files:** `src/thing.sh`
-- **Read first:** `src/other.sh`
-- [ ] **Change:** edit it
-- [ ] **Test / evidence:** a test at the CLI seam
-- **Proof:** it prints ok :: `bash src/thing.sh`
-- [ ] **Expected failing signal:** prints nothing
-- [ ] **Command:** `bash tests/thing.sh`
-- **Owner:** rolepod-builder
-- **Done when:** the Command passes
-- **On fail:** stop
-
-## Parallel layout
-Sequential — single owner.
-
-## High-risk surfaces touched
-None.
-
-## Failure policy
-Default: stop.
-EOF
+# ── The real plan template's Task 1 block, placeholders filled: lint passes, --brief carries each label ──
+# The block is read from core/ so a renamed label in the template turns this case red.
+TPL="$REPO_DIR/core/skills/write-plan/templates/plan-template.md"
+{
+  printf '# Plan\n\n## Tracks\n- a — one: Task 1 · branch tpl/a-one\n\n## Tasks\n\n'
+  awk '
+    /^### Task 1:/ { on=1; print "### Task 1: build the thing"; next }
+    /^### Task 2:/ { on=0 }
+    !on || /^[ \t]/ || /^$/ { next }
+    /\*\*Delivers:\*\*/          { print "- **Delivers:** the thing works"; next }
+    /\*\*Blocked by:\*\*/        { print "- **Blocked by:** none"; next }
+    /\*\*Track:\*\*/             { print "- **Track:** a"; next }
+    /\*\*Files:\*\*/             { print "- [ ] **Files:** `src/thing.sh`"; next }
+    /\*\*Read first:\*\*/        { print "- **Read first:** `src/other.sh`"; next }
+    /\*\*Change:\*\*/            { print "- [ ] **Change:** edit it"; next }
+    /\*\*Test \/ evidence:\*\*/  { print "- [ ] **Test / evidence:** a test at the CLI seam"; next }
+    /\*\*Proof:\*\*/             { print "- **Proof:** it prints ok :: `bash src/thing.sh`"; next }
+    /\*\*Expected failing signal:\*\*/ { print "- [ ] **Expected failing signal:** prints nothing"; next }
+    /\*\*Command:\*\*/           { print "- [ ] **Command:** `bash tests/thing.sh`"; next }
+    /\*\*Owner:\*\*/             { print "- **Owner:** rolepod-builder"; next }
+    /\*\*Done when:\*\*/         { print "- **Done when:** the Command passes"; next }
+    /\*\*On fail:\*\*/           { print "- **On fail:** stop"; next }
+    { print "UNFILLED: " $0 }
+  ' "$TPL"
+  printf '\n## Parallel layout\nSequential — single owner.\n\n## High-risk surfaces touched\nNone.\n\n## Failure policy\nDefault: stop.\n'
+} > "$TMP/tpl-shape.md"
 RC=0; OUT=$(bash "$LINT" "$TMP/tpl-shape.md" 2>&1) || RC=$?
 TBRC=0; TB=$(bash "$LINT" --brief 1 "$TMP/tpl-shape.md" 2>&1) || TBRC=$?
 if [ "$RC" -eq 0 ] && [ "$TBRC" -eq 0 ] && echo "$OUT" | grep -q 'every task carries a Command (1/1)' \
