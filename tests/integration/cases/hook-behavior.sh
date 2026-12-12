@@ -29,6 +29,65 @@ unset ROLEPOD_REVIEW_AT
 REAL_LEDGER="$REPO_DIR/.rolepod/evidence/edits.jsonl"
 ledger_rows() { [ -f "$REAL_LEDGER" ] && wc -l < "$REAL_LEDGER" | tr -d ' ' || echo 0; }
 LEDGER_ROWS_BEFORE=$(ledger_rows)
+ledger_check() { # unconditional guard, once per run (the parent in a parallel run)
+  local after; after=$(ledger_rows)
+  if [ "$after" = "$LEDGER_ROWS_BEFORE" ]; then
+    echo "  ✓ no fixture row leaked into the real repo's edit ledger"
+  else
+    echo "  ✗ the real repo's edit ledger grew $LEDGER_ROWS_BEFORE → $after rows during this run (a hook ran with the real repo as cwd)"
+    fail=$((fail+1))
+  fi
+}
+
+# Speed: the ~200 real hook runs (0.3-0.6 s each) are the cost, so a full run
+# (no ROLEPOD_CASE) re-runs this file as HB_GROUPS parallel children, each
+# owning the sections hb_group_of() maps to it, with its own sandbox, HOME and
+# temp dirs, its output in $HB_OUT/g-<n>.out and "<fails> <ran> <total>" in
+# g-<n>.n. The parent prints the outputs in group order, sums the counts and
+# prints the one ledger check and the result. A section must not read another
+# section's state; each one passes alone under ROLEPOD_CASE. Balanced by the
+# per-section seconds (the slowest, the R4 section, ~23 s, is the floor); a
+# section the map does not name (the doctor one) runs in group 1.
+HB_GROUPS=8
+hb_group_of() { # $1 = the section's 1-based position in the file
+  case "$1" in
+    3|13|15|30|41) echo 1 ;;
+    6|11|20|31) echo 2 ;;
+    8|12|23|26|34) echo 3 ;;
+    7|9|10|18|38) echo 4 ;;
+    5|24|25|28|39) echo 5 ;;
+    2|4|19|29|32|36) echo 6 ;;
+    14|16|21|22|33|35) echo 7 ;;
+    1|17|27|37|40) echo 8 ;;
+    *) echo 1 ;;
+  esac
+}
+if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${HB_GROUP:-}" ]; then
+  HB_OUT=$(mktemp -d)
+  [ -n "$HB_OUT" ] && [ -d "$HB_OUT" ] || { echo "hook-behavior: mktemp -d failed" >&2; exit 1; }
+  trap 'rm -rf "$HB_OUT"' EXIT
+  hb_pids=(); g=1
+  while [ "$g" -le "$HB_GROUPS" ]; do
+    HB_GROUP=$g HB_OUT=$HB_OUT bash "${BASH_SOURCE[0]}" >"$HB_OUT/g-$g.out" 2>&1 &
+    hb_pids+=("$!"); g=$((g+1))
+  done
+  for g in "${hb_pids[@]}"; do wait "$g" || true; done
+  hb_ran=0; hb_total=0; g=1
+  while [ "$g" -le "$HB_GROUPS" ]; do
+    cat "$HB_OUT/g-$g.out"
+    if [ -f "$HB_OUT/g-$g.n" ]; then
+      read -r hb_f hb_r hb_t < "$HB_OUT/g-$g.n"
+      fail=$((fail+hb_f)); hb_ran=$((hb_ran+hb_r)); hb_total=$hb_t
+    else
+      echo "  ✗ group $g ended before its summary (see its output above)"; fail=$((fail+1))
+    fi
+    g=$((g+1))
+  done
+  ledger_check
+  echo "  · $hb_ran of $hb_total sections ran"
+  if [ "$fail" -eq 0 ]; then echo "  ✓ pass"; exit 0; fi
+  echo "  ✗ fail ($fail behavioral assertions failed)"; exit 1
+fi
 # A hook called below without its own (cd ...) inherits this cwd: a fixture
 # git repo, kept outside the real repo and outside the OS temp roots.
 SANDBOX_CWD="$(dirname "$REPO_DIR")/rp-hb-sandbox.$$"
@@ -94,12 +153,20 @@ RAN_SECTIONS=0
 section() { # $1 = banner title; prints the banner itself (one copy of the
   # title, never a separate `echo` call site the arg can drift from) and
   # gates the block on ROLEPOD_CASE (regex substring match against the title)
-  echo "── $1 ──"
+  # and, in a parallel child, on the section's group
   TOTAL_SECTIONS=$((TOTAL_SECTIONS+1))
+  if [ -n "${HB_GROUP:-}" ] && [ "$(hb_group_of "$TOTAL_SECTIONS")" != "$HB_GROUP" ]; then
+    return 1
+  fi
+  echo "── $1 ──"
   if [ -n "${ROLEPOD_CASE:-}" ] && ! [[ "$1" =~ $ROLEPOD_CASE ]]; then
     return 1
   fi
   RAN_SECTIONS=$((RAN_SECTIONS+1))
+  # set_workflow_mode exports the session profile; a section starts from the
+  # default profile, as when it runs alone, never from the one a section that
+  # happens to share its group left behind.
+  [ -z "${HB_GROUP:-}" ] || unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SOURCE ROLEPOD_SESSION_CLI
   return 0
 }
 
@@ -2708,16 +2775,10 @@ cd "$REPO_DIR" && rm -rf "$SANDBOX_CWD"
 # ROLEPOD_CASE filters out every section including this one's own banner —
 # a leaked fixture row into the real repo's ledger must never go unnoticed
 # just because a different section was the one being targeted.
-LEDGER_ROWS_AFTER=$(ledger_rows)
-if [ "$LEDGER_ROWS_AFTER" = "$LEDGER_ROWS_BEFORE" ]; then
-  echo "  ✓ no fixture row leaked into the real repo's edit ledger"
-else
-  echo "  ✗ the real repo's edit ledger grew $LEDGER_ROWS_BEFORE → $LEDGER_ROWS_AFTER rows during this run (a hook ran with the real repo as cwd)"
-  fail=$((fail+1))
-fi
+[ -n "${HB_GROUP:-}" ] || ledger_check   # a parallel child leaves it to the parent
 
 if [ ! -f "$REPO_DIR/scripts/doctor.sh" ]; then
-  echo "  ~ skipped doctor section: scripts/doctor.sh absent (gitignored, not in a fresh clone)"
+  [ "${HB_GROUP:-1}" != 1 ] || echo "  ~ skipped doctor section: scripts/doctor.sh absent (gitignored, not in a fresh clone)"
 elif section "doctor: prints the effective nudge value and its source"; then
 out=$(HOME="$NUDGE_OFF_HOME" bash "$REPO_DIR/scripts/doctor.sh" 2>&1 || true)
 echo "$out" | grep -q '^  nudge: on (config)$' && echo "  ✓ doctor: Lite config → nudge: on (config)" || { echo "  ✗ doctor nudge line (config)"; fail=$((fail+1)); }
@@ -2730,6 +2791,10 @@ SELFTEST_AFTER=$(/usr/bin/grep -c rolepod-selftest "$REPO_DIR/.rolepod/evidence/
 if [ "${SELFTEST_BEFORE:-0}" = "${SELFTEST_AFTER:-0}" ]; then echo "  ✓ doctor: the bypass probe never writes into the caller's repo"; else echo "  ✗ doctor: bypass probe grew the caller's bypass.log ($SELFTEST_BEFORE → $SELFTEST_AFTER)"; fail=$((fail+1)); fi
 fi
 
+if [ -n "${HB_GROUP:-}" ]; then   # a parallel child reports its counts to the parent and stops
+  printf '%s %s %s\n' "$fail" "$RAN_SECTIONS" "$TOTAL_SECTIONS" > "$HB_OUT/g-$HB_GROUP.n"
+  exit 0
+fi
 echo "  · $RAN_SECTIONS of $TOTAL_SECTIONS sections ran"
 if [ -n "${ROLEPOD_CASE:-}" ] && [ "$RAN_SECTIONS" -eq 0 ]; then
   echo "  ✗ ROLEPOD_CASE='$ROLEPOD_CASE' matched no section banner"
