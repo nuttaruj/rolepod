@@ -1,6 +1,9 @@
 #!/bin/bash
 # Session profile snapshot bridge. Runtime consumers do not invoke Python or
-# reread config; only the SessionStart capture entry writes a profile.
+# reread config; only the SessionStart capture entry writes a profile. One
+# exception: a profile stored `pending` (a cloud session started outside a git
+# repo) is upgraded once by the first load inside a repo, which runs the reader
+# there (rolepod_session_profile_upgrade).
 
 rolepod_session_id_from_input() {
   local json=${1:-}
@@ -65,8 +68,8 @@ rolepod_session_profile_store() {
   dir=${path%/*}
   (umask 077; mkdir -p "$dir" && chmod 700 "${dir%/*}" "$dir") 2>/dev/null || return 1
   tmp="$dir/.${sid}.$$.tmp"
-  (umask 077; printf '%s\n%s\n%s\n%s' "$mode" "$source" "$surface" "${pending:+pending
-}" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
+  (umask 077; { printf '%s\n%s\n%s\n' "$mode" "$source" "$surface"; if [ -n "$pending" ]; then printf 'pending\n'; fi; } > "$tmp" \
+    && chmod 600 "$tmp" && mv -f "$tmp" "$path") 2>/dev/null || { rm -f "$tmp" 2>/dev/null || true; return 1; }
   return 0
 }
 
@@ -74,7 +77,11 @@ rolepod_session_profile_store() {
 # line `pending`: the mode came from the global file only. The first load whose
 # cwd (hook input, else $PWD) is inside a git repo re-reads that repo's
 # `.rolepod/config.json` once and rewrites the profile without the marker
-# (the repo has no config → the global mode stays). Still outside → stays pending.
+# (the repo has no config → the global mode stays). The surface is resolved again
+# from the same reader output (env ROLEPOD_SURFACE, then the repo's `surface`, then
+# the global one, then CLAUDE_CODE_REMOTE): a repo that sets `surface: local` or
+# `off` takes effect from that hook on; the always-on text loaded at start stays.
+# Still outside → stays pending.
 # rolepod_git_root <dir> → prints the nearest ancestor holding .git (the reader's
 # own test, no git spawn); returns 1 outside any repo.
 rolepod_git_root() {
@@ -94,6 +101,12 @@ rolepod_session_profile_upgrade() {
   reader="${BASH_SOURCE[0]%/*}/rolepod_config.py"
   [ -f "$reader" ] || return 1
   out=$(cd "$root" && ROLEPOD_PROJECT_ROOT="$root" python3 -I "$reader" mode 2>/dev/null) || return 1
+  if [ -f "${BASH_SOURCE[0]%/*}/surface.sh" ]; then
+    # shellcheck source=/dev/null
+    . "${BASH_SOURCE[0]%/*}/surface.sh"
+    rolepod_surface_resolve "$out" 2>/dev/null
+    surface=${ROLEPOD_RESOLVED_SURFACE:-$surface}
+  fi
   if [[ $'\n'"$out"$'\n' == *$'\n'source=project$'\n'* ]]; then
     while IFS= read -r line; do
       case "$line" in mode=lite|mode=standard|mode=full) mode=${line#mode=} ;; esac
@@ -101,7 +114,7 @@ rolepod_session_profile_upgrade() {
     source=project
   fi
   rolepod_session_profile_store "$cli" "$sid" "$mode" "$source" "$surface" || return 1
-  ROLEPOD_UPGRADED_MODE=$mode ROLEPOD_UPGRADED_SOURCE=$source
+  ROLEPOD_UPGRADED_MODE=$mode ROLEPOD_UPGRADED_SOURCE=$source ROLEPOD_UPGRADED_SURFACE=$surface
   return 0
 }
 
@@ -128,6 +141,7 @@ rolepod_session_profile_load() {
   source=${ROLEPOD_SESSION_SOURCE:-}
   case "$mode" in lite|standard|full)
     rolepod_session_profile_apply "$mode" "${source:-uncaptured}" "${ROLEPOD_SESSION_SURFACE:-local}"
+    ROLEPOD_PROFILE_FOUND=1
     return 0
   esac
   rolepod_session_id_from_input "$json"
@@ -144,10 +158,12 @@ rolepod_session_profile_load() {
       IFS= read -r pending || true
     } < "$path"
     if [[ "$pending" = pending ]] && rolepod_session_profile_upgrade "$json" "$cli" "$sid" "$mode" "$source" "$surface"; then
-      mode=$ROLEPOD_UPGRADED_MODE source=$ROLEPOD_UPGRADED_SOURCE
+      mode=$ROLEPOD_UPGRADED_MODE source=$ROLEPOD_UPGRADED_SOURCE surface=$ROLEPOD_UPGRADED_SURFACE
     fi
     rolepod_session_profile_apply "$mode" "$source" "$surface"
+    ROLEPOD_PROFILE_FOUND=1
     return 0
   fi
   rolepod_session_profile_apply lite uncaptured local
+  ROLEPOD_PROFILE_FOUND=0
 }

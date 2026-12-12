@@ -165,6 +165,9 @@ out=$(nudge local '"add a logout button"'); case "$out" in *"commission with no 
 out=$(nudge cloud '"add a logout button"'); case "$out" in *"commission with no tier"*) ok "cloud: a person's commission still gets the route nudge" ;; *) bad "cloud route nudge missing: ${out:0:80}" ;; esac
 out=$(nudge cloud '"<wake reason=\"spawn\">add a logout button</wake>"'); case "$out" in *"commission with no tier"*) bad "cloud: route nudge fired on a host envelope" ;; *) ok "cloud: a host envelope (<wake ...>) gets no route nudge" ;; esac
 out=$(nudge local '"<wake reason=\"spawn\">add a logout button</wake>"'); case "$out" in *"commission with no tier"*) ok "local: the same envelope still nudges (local unchanged)" ;; *) bad "local envelope lost its nudge: ${out:0:80}" ;; esac
+out=$(nudge cloud '"<div> fix the header"'); case "$out" in *"commission with no tier"*) ok "cloud: a person's prompt that opens with <div> still gets the route nudge" ;; *) bad "cloud <div> prompt lost its nudge: ${out:0:80}" ;; esac
+out=$(nudge cloud '"\n<task-notification>\n<status>done</status>\n</task-notification>\n"'); case "$out" in *"commission with no tier"*) bad "cloud: route nudge on a newline-led envelope" ;; *) ok "cloud: an envelope after an escaped newline gets no route nudge" ;; esac
+out=$(nudge cloud '"<wake>add a logout button</wake>"'); case "$out" in *"commission with no tier"*) bad "cloud: route nudge on a \\u003c envelope" ;; *) ok "cloud: a \\u003c-escaped envelope gets no route nudge" ;; esac
 out=$(nudge off '"add a logout button"'); [ -z "$out" ] && ok "off: claim-verify-nudge silent" || bad "off nudge: ${out:0:80}"
 # context-check note: a transcript whose last turn carried 450k tokens
 printf '{"type":"assistant","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":449000,"cache_creation_input_tokens":0,"output_tokens":10}}}\n' > "$TMP/big.jsonl"
@@ -172,9 +175,19 @@ ctxn() { local h sid=c$RANDOM; h=$(new_home); mkdir -p "$h/.rolepod/session-prof
   printf '{"session_id":"%s","transcript_path":"%s"}' "$sid" "$TMP/big.jsonl" | (cd "$R" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SURFACE CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$h" bash "$HOOKS/claim-verify-nudge.sh" 2>/dev/null) || true; }
 out=$(ctxn local); case "$out" in *context-check*) ok "local: 450k context → context-check note" ;; *) bad "local context-check missing: ${out:0:80}" ;; esac
 out=$(ctxn cloud); case "$out" in *context-check*) bad "cloud: context-check note fired" ;; *) ok "cloud: no context-check note" ;; esac
+# gate-reminder: a live cross-family job whose diff touches the edited file → the
+# REVIEW IN FLIGHT line on local; nothing on off.
+GRR="$TMP/grrepo"; mkdir -p "$GRR/src"; git -C "$GRR" init -q; printf 'a\n' > "$GRR/src/a.py"
+git -C "$GRR" add -A && git -C "$GRR" -c user.email=t@t -c user.name=t commit -q -m init; printf 'b\n' >> "$GRR/src/a.py"
+mkdir -p "$GRR/.rolepod/evidence/external/jobs/j1"
+bash -c 'exec -a cross-family-fake sleep 30' & GRJ=$!
+echo "$GRJ" > "$GRR/.rolepod/evidence/external/jobs/j1/pid"; date +%s > "$GRR/.rolepod/evidence/external/jobs/j1/started"
 gr() { local h sid=g$RANDOM; h=$(new_home); mkdir -p "$h/.rolepod/session-profiles/claude"; printf 'full\nglobal\n%s\n' "$1" > "$h/.rolepod/session-profiles/claude/$sid.mode"
-  printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/src/a.py"}}' "$sid" "$R" | (cd "$R" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SURFACE CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$h" bash -x "$HOOKS/gate-reminder.sh" 2>&1 >/dev/null) | awk 'p && /^[+] exit 0$/ {n++} {p = ($0 ~ /off = off/)} END {print n+0}'; }
-[ "$(gr off)" = 1 ] && [ "$(gr local)" = 0 ] && ok "off: gate-reminder exits at the surface check (local does not)" || bad "gate-reminder surface check: off=$(gr off) local=$(gr local)"
+  printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/src/a.py"}}' "$sid" "$GRR" | (cd "$GRR" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SURFACE CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$h" bash "$HOOKS/gate-reminder.sh" 2>/dev/null) || true; }
+out=$(gr local); case "$out" in *"REVIEW IN FLIGHT"*) ok "local: gate-reminder speaks on an edit under a live review" ;; *) bad "local gate-reminder silent: ${out:0:80}" ;; esac
+out=$(gr cloud); case "$out" in *"REVIEW IN FLIGHT"*) ok "cloud: gate-reminder still speaks" ;; *) bad "cloud gate-reminder silent: ${out:0:80}" ;; esac
+out=$(gr off); [ -z "$out" ] && ok "off: gate-reminder silent on the same edit" || bad "off gate-reminder spoke: ${out:0:80}"
+kill "$GRJ" 2>/dev/null; wait "$GRJ" 2>/dev/null || true
 
 echo "== cloud session started outside a repo: mode pending until a hook runs in one =="
 H=$(new_home); mkdir -p "$H/.rolepod"; printf '{"workflow":{"mode":"lite"}}' > "$H/.rolepod/config.json"
@@ -185,7 +198,7 @@ pf="$H/.rolepod/session-profiles/claude/pd1.mode"
 [ "$(sed -n 4p "$pf")" = pending ] && [ "$(sed -n 1p "$pf")" = lite ] && ok "outside a repo on cloud: lite (global) stored with a pending marker" || bad "pending profile: $(tr '\n' ' ' < "$pf")"
 ( . "$HOOKS/lib/session-mode.sh"; unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SURFACE; cd "$OUT_DIR"; HOME="$H" rolepod_session_profile_load '{"session_id":"pd1","cwd":"'"$OUT_DIR"'"}' claude; echo "$ROLEPOD_SESSION_MODE" ) > "$TMP/pd.out"
 [ "$(cat "$TMP/pd.out")" = lite ] && [ "$(sed -n 4p "$pf")" = pending ] && ok "a hook still outside any repo keeps lite and the marker" || bad "outside load: $(cat "$TMP/pd.out") / $(tr '\n' ' ' < "$pf")"
-( . "$HOOKS/lib/session-mode.sh"; unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SURFACE; HOME="$H" rolepod_session_profile_load '{"session_id":"pd1","cwd":"'"$CR/sub"'"}' claude; echo "$ROLEPOD_SESSION_MODE $ROLEPOD_SESSION_SOURCE $ROLEPOD_SESSION_SURFACE" ) > "$TMP/pd.out"
+( . "$HOOKS/lib/session-mode.sh"; unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SURFACE; HOME="$H" CLAUDE_CODE_REMOTE=true rolepod_session_profile_load '{"session_id":"pd1","cwd":"'"$CR/sub"'"}' claude; echo "$ROLEPOD_SESSION_MODE $ROLEPOD_SESSION_SOURCE $ROLEPOD_SESSION_SURFACE" ) > "$TMP/pd.out"
 [ "$(cat "$TMP/pd.out")" = "full project cloud" ] && [ "$(wc -l < "$pf" | tr -d ' ')" = 3 ] && ok "the first hook inside the clone reads its config once: full/project, marker gone" || bad "upgrade: $(cat "$TMP/pd.out") / $(tr '\n' ' ' < "$pf")"
 printf '{"workflow":{"mode":"standard"}}' > "$CR/.rolepod/config.json"
 ( . "$HOOKS/lib/session-mode.sh"; unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SURFACE; HOME="$H" rolepod_session_profile_load '{"session_id":"pd1","cwd":"'"$CR"'"}' claude; echo "$ROLEPOD_SESSION_MODE" ) > "$TMP/pd.out"
@@ -197,5 +210,20 @@ printf '{"workflow":{"mode":"full"}}' > "$CR/.rolepod/config.json"
 printf '{"cwd":"%s","session_id":"pd3","source":"startup"}' "$OUT_DIR" | (cd "$OUT_DIR" && env CLAUDE_CODE_REMOTE=true ROLEPOD_PROJECT_ROOT="$CR" HOME="$H" bash "$PH/session-start.sh" --cli claude >/dev/null 2>&1)
 pf="$H/.rolepod/session-profiles/claude/pd3.mode"
 [ "$(sed -n 1p "$pf")$(sed -n 2p "$pf")" = fullproject ] && [ "$(wc -l < "$pf" | tr -d ' ')" = 3 ] && ok "started outside a repo with ROLEPOD_PROJECT_ROOT set → that repo's mode, no marker" || bad "ROLEPOD_PROJECT_ROOT: $(tr '\n' ' ' < "$pf")"
+
+printf '{"surface":"local"}' > "$CR/.rolepod/config.json"
+printf '{"cwd":"%s","session_id":"pd4","source":"startup"}' "$OUT_DIR" | (cd "$OUT_DIR" && env -u ROLEPOD_PROJECT_ROOT CLAUDE_CODE_REMOTE=true HOME="$H" bash "$PH/session-start.sh" --cli claude >/dev/null 2>&1)
+pf="$H/.rolepod/session-profiles/claude/pd4.mode"
+( . "$HOOKS/lib/session-mode.sh"; unset ROLEPOD_SESSION_MODE ROLEPOD_SESSION_SURFACE; HOME="$H" CLAUDE_CODE_REMOTE=true rolepod_session_profile_load '{"session_id":"pd4","cwd":"'"$CR"'"}' claude; echo "$ROLEPOD_SESSION_SURFACE" ) > "$TMP/pd.out"
+[ "$(cat "$TMP/pd.out")" = local ] && [ "$(sed -n 3p "$pf")" = local ] && [ "$(wc -l < "$pf" | tr -d ' ')" = 3 ] && ok "pending upgrade reads the repo's surface: local, stored, marker gone" || bad "pending surface: $(cat "$TMP/pd.out") / $(tr '\n' ' ' < "$pf")"
+printf '{"workflow":{"mode":"full"}}' > "$CR/.rolepod/config.json"
+H=$(new_home)
+printf '{"cwd":"%s","session_id":"pd5","source":"startup"}' "$OUT_DIR" | (cd "$OUT_DIR" && env -u CLAUDE_CODE_REMOTE -u ROLEPOD_SURFACE ROLEPOD_PROJECT_ROOT="$CR" HOME="$H" bash "$PH/session-start.sh" --cli claude >/dev/null 2>&1)
+pf="$H/.rolepod/session-profiles/claude/pd5.mode"
+[ "$(sed -n 2p "$pf")" != project ] && ok "local outside a repo ignores a preset ROLEPOD_PROJECT_ROOT (local unchanged)" || bad "local used the preset root: $(tr '\n' ' ' < "$pf")"
+WM="$ROOT/core/skills/using-rolepod/scripts/workflow-mode.sh"
+H=$(new_home)
+out=$(cd "$OUT_DIR" && env -u ROLEPOD_SESSION_MODE -u ROLEPOD_SESSION_SURFACE ROLEPOD_SESSION_CLI=claude ROLEPOD_SESSION_ID=nope CLAUDE_CODE_REMOTE=true HOME="$H" bash "$WM" --surface 2>/dev/null)
+[ "$out" = cloud ] && ok "workflow-mode --surface with a CLI but no profile resolves (cloud), not a placeholder local" || bad "--surface no profile: $out"
 
 [ "$fail" -eq 0 ] && echo "surface: all passed" || { echo "surface: $fail failed"; exit 1; }
