@@ -20,6 +20,9 @@ fail=0
 pass() { echo "  ✓ $1"; }
 bad()  { echo "  ✗ $1"; fail=$((fail + 1)); }
 
+# `N commit(s)` count token on stdin; $1 = N (ERE, default any number). POSIX ERE, no \b.
+has_count() { grep -qE "(^|[^[:alnum:]_])${1:-[0-9]+} commits?([^[:alnum:]_]|\$)"; }
+
 echo "push-ref-check:"
 
 # Build a throwaway origin + clone so `@{push}` is real.
@@ -64,7 +67,7 @@ OUT=$(run_hook "$TMP/work" "git push")
 #    make is already on the ref when you push your own.
 (cd "$TMP/work" && git commit -q --allow-empty -m "someone elses") >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+if printf '%s' "$OUT" | has_count 2 \
    && printf '%s' "$OUT" | grep -q 'mine one' \
    && printf '%s' "$OUT" | grep -q 'someone elses'; then
   pass "two commits ahead → names every commit on the ref"
@@ -80,7 +83,7 @@ LEN=$(printf '%s' "$OUT" | wc -c | tr -d ' ')
 #    branch-per-worktree rule creates, and where `@{push}` fatals.
 (cd "$TMP/work" && git checkout -q -b solo && git commit -q --allow-empty -m "on solo") >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes'; then
+if printf '%s' "$OUT" | has_count && printf '%s' "$OUT" | grep -q 'on solo'; then
   pass "branch with no upstream → falls back, still reports"
 else
   bad "no-upstream branch produced nothing: ${OUT:0:100}"
@@ -99,7 +102,7 @@ done
 #    (a refspec naming a destination that does not exist yet is silent by
 #    design, which is 7d).
 OUT=$(run_hook "$TMP/work" "cd . && git push" | ctx)
-printf '%s' "$OUT" | grep -q 'publishes' \
+printf '%s' "$OUT" | has_count \
   && pass "compound command (cd && git push) is detected" \
   || bad "compound git push was missed"
 
@@ -108,7 +111,7 @@ printf '%s' "$OUT" | grep -q 'publishes' \
 #     subcommand, or the prefix token was not command position.
 for cmd in "git -C . push" "sudo git push" "GIT_SSH=x git push" "bash -c \"git push\""; do
   OUT=$(run_hook "$TMP/work" "$cmd" | ctx)
-  printf '%s' "$OUT" | grep -q 'publishes' \
+  printf '%s' "$OUT" | has_count \
     && pass "detected: $cmd" \
     || bad "missed a real push: $cmd"
 done
@@ -137,10 +140,10 @@ done
   git commit -q --allow-empty -m "three of mine"
 ) >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push origin HEAD:release" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes 3 commits'; then
+if printf '%s' "$OUT" | has_count 3; then
   pass "explicit src:dst refspec counted against the destination (3), not the branch (2)"
 else
-  bad "refspec range came from the wrong ref — expected 'publishes 3 commits', got: ${OUT:0:110}"
+  bad "refspec range came from the wrong ref — expected a '3 commits' count token, got: ${OUT:0:110}"
 fi
 
 # 7d. A destination branch that does not exist yet carries nobody else's work.
@@ -159,7 +162,7 @@ OUT=$(run_hook "$TMP/work" "git push origin HEAD:brand-new")
   git commit -q --allow-empty -m "unrelated feature work"
 ) >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push origin main:main" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+if printf '%s' "$OUT" | has_count 2 \
    && printf '%s' "$OUT" | grep -q 'three of mine' \
    && ! printf '%s' "$OUT" | grep -q 'unrelated feature work'; then
   pass "source ref taken from the refspec, not HEAD (main's 2, not feature's)"
@@ -170,26 +173,26 @@ fi
 # 7f. A force refspec is still that refspec — the `+` must not leak into the
 #     ref name, or the lookup misses and the hook goes quiet on a force push.
 OUT=$(run_hook "$TMP/work" "git push origin +main:main" | ctx)
-printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+printf '%s' "$OUT" | has_count 2 \
   && pass "force refspec (+src:dst) resolves the same as src:dst" \
   || bad "force refspec lost its destination: ${OUT:0:100}"
 
 # 7g. A bare `git push origin <branch>` names the source too.
 OUT=$(run_hook "$TMP/work" "git push origin main" | ctx)
-printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+printf '%s' "$OUT" | has_count 2 \
   && pass "bare 'git push origin main' measures main, not HEAD" \
   || bad "bare remote+branch push measured the wrong ref: ${OUT:0:100}"
 
 # 7h. A push that is not the first git command on the line.
 OUT=$(run_hook "$TMP/work" "git status && git push origin main" | ctx)
-printf '%s' "$OUT" | grep -q 'publishes' \
+printf '%s' "$OUT" | has_count \
   && pass "push after another git command on the same line is found" \
   || bad "scanner stopped at the first git and missed the push"
 
 # 7i. A prefix carrying its own flags.
 for cmd in "sudo -u root git push origin main" "xargs -I{} git push origin main"; do
   OUT=$(run_hook "$TMP/work" "$cmd" | ctx)
-  printf '%s' "$OUT" | grep -q 'publishes' \
+  printf '%s' "$OUT" | has_count \
     && pass "detected through a flag-carrying prefix: ${cmd%% *}" \
     || bad "missed a push behind a flag-carrying prefix: $cmd"
 done
@@ -228,7 +231,7 @@ done
 (cd "$TMP/work" && git push -q origin fresh && git commit -q --allow-empty -m "fresh three" \
   && git commit -q --allow-empty -m "fresh four") >/dev/null 2>&1
 OUT=$(run_hook "$TMP/work" "git push origin HEAD" | ctx)
-if printf '%s' "$OUT" | grep -q 'publishes 2 commits' \
+if printf '%s' "$OUT" | has_count 2 \
    && ! printf '%s' "$OUT" | grep -q 'fresh one'; then
   pass "git push origin HEAD measures origin/fresh (2), not the default branch"
 else
