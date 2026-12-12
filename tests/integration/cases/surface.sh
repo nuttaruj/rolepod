@@ -72,6 +72,19 @@ printf '%s' "$(inp s9)" | (cd "$TMP/proj" && env -u ROLEPOD_SURFACE -u CLAUDE_CO
 { [ "$(surf_of "$H" s9)" = off ] && grep -q "project config surface 'mars'" "$TMP/e9"; } && ok "invalid project config falls through to the global value" || bad "project invalid: surf=$(surf_of "$H" s9)"
 rm -rf "$TMP/proj/.rolepod"
 
+echo "== invalid-value warnings reach Claude's context (stderr is hidden on exit 0) =="
+full() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])'; }
+H=$(new_home); mkdir -p "$H/.rolepod"; printf '{"workflow":{"mode":"lite"},"surface":"mars"}' > "$H/.rolepod/config.json"
+out=$(printf '%s' "$(inp w1)" | (cd "$TMP/proj" && env -u ROLEPOD_SURFACE -u CLAUDE_CODE_REMOTE HOME="$H" bash "$PH/session-start.sh" --cli claude 2>/dev/null) | full)
+n=$(printf '%s\n' "$out" | grep -c "global config surface 'mars' is not local|cloud|off; ignored")
+[ "$n" = 1 ] && ok "invalid config warning in additionalContext once" || bad "config warning in context: $n"
+H=$(new_home)
+out=$(printf '%s' "$(inp w2)" | (cd "$TMP/proj" && env -u CLAUDE_CODE_REMOTE ROLEPOD_SURFACE=bogus HOME="$H" bash "$PH/session-start.sh" --cli claude 2>/dev/null) | full)
+n=$(printf '%s\n' "$out" | grep -c "ROLEPOD_SURFACE is not local|cloud|off; ignored")
+[ "$n" = 1 ] && ok "invalid env warning in additionalContext once" || bad "env warning in context: $n"
+out=$(printf '%s' "$(inp w3)" | (cd "$TMP/proj" && env -u ROLEPOD_SURFACE -u CLAUDE_CODE_REMOTE HOME="$H" bash "$PH/session-start.sh" --cli claude 2>/dev/null) | full)
+case "$out" in *"is not local|cloud|off"*) bad "valid setup carries a warning" ;; *) ok "no invalid value, no warning text" ;; esac
+
 echo "== local output is byte-identical to the base release =="
 git -C "$ROOT" rev-parse -q --verify "$BASE_SHA^{commit}" >/dev/null 2>&1 || { echo "  . base $BASE_SHA not in this clone; byte-identical check skipped"; BASE_SHA=""; }
 if [ -n "$BASE_SHA" ]; then
@@ -92,8 +105,15 @@ want="Active Rolepod workflow profile: lite (source: global). Surface: cloud. Pl
 [ "$out" = "$want" ] && ok "cloud line shows surface + version" || bad "cloud line: $out"
 out=$(printf '%s' "$(inp p2)" | (cd "$TMP/proj" && env ROLEPOD_SURFACE=off HOME="$H" bash "$PH/session-start.sh" --cli claude 2>/dev/null) | ctx)
 [ "$out" = "${want/cloud/off}" ] && ok "off line shows surface + version" || bad "off line: $out"
-out=$(printf '%s' "$(inp p3)" | (cd "$TMP/proj" && env ROLEPOD_SURFACE=cloud HOME="$H" bash "$HOOKS/session-start.sh" --cli claude 2>/dev/null) | ctx)
+mkdir -p "$TMP/bare"; cp -R "$HOOKS" "$TMP/bare/hooks"
+out=$(printf '%s' "$(inp p3)" | (cd "$TMP/proj" && env ROLEPOD_SURFACE=cloud HOME="$H" bash "$TMP/bare/hooks/session-start.sh" --cli claude 2>/dev/null) | ctx)
 case "$out" in *"Surface: cloud. Plugin version: unknown."*) ok "no plugin.json -> version unknown" ;; *) bad "unknown version: $out" ;; esac
+for kind in codex cursor; do
+  mkdir -p "$TMP/$kind/.$kind-plugin"; cp -R "$HOOKS" "$TMP/$kind/hooks"
+  printf '{"name":"rolepod","version":"1.2.3"}\n' > "$TMP/$kind/.$kind-plugin/plugin.json"
+  out=$(printf '%s' "$(inp "v$kind")" | (cd "$TMP/proj" && env ROLEPOD_SURFACE=off HOME="$H" bash "$TMP/$kind/hooks/session-start.sh" --cli claude 2>/dev/null) | ctx)
+  case "$out" in *"Surface: off. Plugin version: 1.2.3."*) ok "$kind tree reads .$kind-plugin/plugin.json" ;; *) bad "$kind version: $out" ;; esac
+done
 out=$(printf '%s' "$(inp p4)" | (cd "$TMP/proj" && env ROLEPOD_SURFACE=local HOME="$H" bash "$PH/session-start.sh" --cli claude 2>/dev/null) | ctx)
 case "$out" in *Surface:*) bad "local line mentions surface: $out" ;; *) ok "local line has no surface text" ;; esac
 

@@ -52,7 +52,7 @@ else
       source=project|source=global|source=default) SOURCE=${line#source=} ;;
     esac
   done <<< "$RESOLVED"
-  ROLEPOD_RESOLVED_SURFACE=local
+  ROLEPOD_RESOLVED_SURFACE=local ROLEPOD_SURFACE_WARNINGS=""
   type rolepod_surface_resolve >/dev/null 2>&1 && rolepod_surface_resolve "$RESOLVED"
   SURFACE=$ROLEPOD_RESOLVED_SURFACE
   rolepod_session_profile_apply "$MODE" "$SOURCE" "$SURFACE"
@@ -103,18 +103,24 @@ fi
 
 # SessionStart exposes one output object; combine supported advisory context
 # from the sequential shared handlers, in every mode.
-ROLEPOD_STARTUP_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_STARTUP_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_STARTUP_SURFACE="$ROLEPOD_SESSION_SURFACE" ROLEPOD_STARTUP_PLUGIN_JSON="$HOOK_DIR/../.claude-plugin/plugin.json" ROLEPOD_STARTUP_CORE="$PART_CORE" ROLEPOD_STARTUP_CONTEXT="$PART_CONTEXT" ROLEPOD_STARTUP_LOCK="$PART_LOCK" ROLEPOD_STARTUP_SYNC="$PART_SYNC" python3 -I -c '
+ROLEPOD_STARTUP_MODE="$ROLEPOD_SESSION_MODE" ROLEPOD_STARTUP_SOURCE="$ROLEPOD_SESSION_SOURCE" ROLEPOD_STARTUP_SURFACE="$ROLEPOD_SESSION_SURFACE" ROLEPOD_STARTUP_PLUGIN_DIR="$HOOK_DIR/.." ROLEPOD_STARTUP_SURFACE_WARNINGS="${ROLEPOD_SURFACE_WARNINGS:-}" ROLEPOD_STARTUP_CORE="$PART_CORE" ROLEPOD_STARTUP_CONTEXT="$PART_CONTEXT" ROLEPOD_STARTUP_LOCK="$PART_LOCK" ROLEPOD_STARTUP_SYNC="$PART_SYNC" python3 -I -c '
 import json, os
 surface = os.environ.get("ROLEPOD_STARTUP_SURFACE", "local")
 extra = ""
 if surface in ("cloud", "off"):
-    try:
-        with open(os.environ.get("ROLEPOD_STARTUP_PLUGIN_JSON", "")) as f:
-            version = str(json.load(f).get("version") or "unknown")
-    except Exception:
-        version = "unknown"
+    version = "unknown"
+    for manifest in (".claude-plugin", ".codex-plugin", ".cursor-plugin"):
+        try:
+            with open(os.path.join(os.environ.get("ROLEPOD_STARTUP_PLUGIN_DIR", ""), manifest, "plugin.json")) as f:
+                version = str(json.load(f).get("version") or "unknown")
+            break
+        except Exception:
+            pass
     extra = " Surface: %s. Plugin version: %s." % (surface, version)
 parts = ["Active Rolepod workflow profile: %s (source: %s).%s This profile is fixed for this session; restart or open a new session to apply configuration changes." % (os.environ.get("ROLEPOD_STARTUP_MODE", "lite"), os.environ.get("ROLEPOD_STARTUP_SOURCE", "uncaptured"), extra)]
+warnings = os.environ.get("ROLEPOD_STARTUP_SURFACE_WARNINGS", "").strip()
+if warnings:
+    parts.append(warnings)
 for key in ("ROLEPOD_STARTUP_CORE", "ROLEPOD_STARTUP_CONTEXT", "ROLEPOD_STARTUP_LOCK", "ROLEPOD_STARTUP_SYNC"):
     value = os.environ.get(key, "").strip()
     if not value:
