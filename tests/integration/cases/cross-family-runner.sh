@@ -22,20 +22,88 @@ check() { if eval "$2" >/dev/null 2>&1; then echo "  ✓ $1"; CHECK_OK=1; else e
 
 TOTAL_SECTIONS=0
 RAN_SECTIONS=0
+# Speed: most of the wall time is deliberate waits (timeout 3 s, stall 2 s,
+# trickle 3 s, poll steps), so a full run (no ROLEPOD_CASE) re-runs this file as
+# XFR_GROUPS parallel children, each owning the sections xfr_group_of() maps to
+# it, with its own FIX (sandbox repo, HOME, stubs, sleep log, job dirs), its
+# output in $XFR_OUT/g-<n>.out and "<fails> <ran> <total>" in g-<n>.n. The
+# parent prints the outputs in group order, sums the counts and prints the
+# result. A section must not read another section's state (it passes alone
+# under ROLEPOD_CASE); one that needs state from another runs after it, in the
+# same group. Balanced by the per-section seconds (the slowest, poll interval,
+# ~13 s, is the floor).
+XFR_GROUPS=8
+xfr_group_of() { # $1 = the section's 1-based position in the file
+  case "$1" in
+    25|1) echo 1 ;;
+    2|11|24) echo 2 ;;
+    8|9|3) echo 3 ;;
+    12|23|18) echo 4 ;;
+    10|5|4) echo 5 ;;
+    14|17|13) echo 6 ;;
+    15|19|20|6) echo 7 ;;
+    *) echo 8 ;;
+  esac
+}
+if [ -z "${ROLEPOD_CASE:-}" ] && [ -z "${XFR_GROUP:-}" ]; then
+  XFR_OUT=$(mktemp -d "${TMPDIR:-/tmp}/rolepod-xfam-out.XXXXXX")
+  [ -n "$XFR_OUT" ] && [ -d "$XFR_OUT" ] || { echo "cross-family-runner: mktemp -d failed" >&2; exit 1; }
+  xfr_pids=""
+  xfr_cleanup() { # kill every child, wait for it (its own trap removes its sandbox), drop the output dir
+    local p
+    for p in $xfr_pids; do kill "$p" 2>/dev/null || true; done
+    for p in $xfr_pids; do wait "$p" 2>/dev/null || true; done
+    xfr_pids=""
+    rm -rf "$XFR_OUT"
+  }
+  trap 'xfr_cleanup' EXIT
+  trap 'xfr_cleanup; trap - EXIT; exit 143' TERM
+  trap 'xfr_cleanup; trap - EXIT; exit 130' INT
+  g=1
+  while [ "$g" -le "$XFR_GROUPS" ]; do
+    XFR_GROUP=$g XFR_OUT=$XFR_OUT bash "${BASH_SOURCE[0]}" >"$XFR_OUT/g-$g.out" 2>&1 &
+    xfr_pids="$xfr_pids $!"; g=$((g+1))
+  done
+  for p in $xfr_pids; do wait "$p" || true; done
+  xfr_ran=0; xfr_total=0; g=1
+  while [ "$g" -le "$XFR_GROUPS" ]; do
+    cat "$XFR_OUT/g-$g.out"
+    if [ -f "$XFR_OUT/g-$g.n" ]; then
+      read -r xfr_f xfr_r xfr_t < "$XFR_OUT/g-$g.n"
+      fail=$((fail+xfr_f)); xfr_ran=$((xfr_ran+xfr_r)); xfr_total=$xfr_t
+    else
+      echo "  ✗ group $g ended before its summary (see its output above)"; fail=$((fail+1))
+    fi
+    g=$((g+1))
+  done
+  echo "  · $xfr_ran of $xfr_total sections ran"
+  if [ $fail -eq 0 ]; then echo "cross-family-runner: pass"; exit 0; fi
+  echo "cross-family-runner: $fail failure(s)"; exit 1
+fi
+
 section() { # $1 = banner title; prints the banner itself (one copy of the
   # title, never a separate `echo` call site the arg can drift from) and
   # gates the block on ROLEPOD_CASE (regex substring match against the title)
-  echo "── $1 ──"
+  # and, in a parallel child, on the section's group
   TOTAL_SECTIONS=$((TOTAL_SECTIONS+1))
+  if [ -n "${XFR_GROUP:-}" ] && [ "$(xfr_group_of "$TOTAL_SECTIONS")" != "$XFR_GROUP" ]; then
+    return 1
+  fi
+  echo "── $1 ──"
   if [ -n "${ROLEPOD_CASE:-}" ] && ! [[ "$1" =~ $ROLEPOD_CASE ]]; then
     return 1
   fi
   RAN_SECTIONS=$((RAN_SECTIONS+1))
+  # a section starts from a clean env, never from what an earlier one in its
+  # group (or ROLEPOD_CASE regex) left behind
+  unset OPENCODE_CONFIG_CONTENT XFAM_STAMP OC_HELP CURSOR_RAN OPENCODE_RAN CODEX_RAN KIND_HINT
   return 0
 }
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-xfam-test.XXXXXX")"
 trap 'rm -rf "$FIX"' EXIT
+trap 'exit 143' TERM   # the EXIT trap does not run on a bare TERM in bash 3.2
+trap 'exit 130' INT
 export HOME="$FIX/home"; mkdir -p "$HOME" "$HOME/.rolepod"
 # .config/opencode unconditional too: "ran-model detection" writes straight
 # into it (printf > opencode.json, no mkdir of its own) — a filter to that
@@ -138,7 +206,6 @@ names=$(bash "$RUNNER" --pool-names --lead claude | tr '\n' ' ')
 check "all five listed, lead=claude → codex agy cursor opencode (claude excluded)" "[ \"$names\" = 'codex agy cursor opencode ' ]"
 names=$(bash "$RUNNER" --pool-names --lead agy | tr '\n' ' ')
 check "lead=agy → codex claude cursor opencode" "[ \"$names\" = 'codex claude cursor opencode ' ]"
-out=$(bash "$RUNNER" --pool --lead claude); printf 'gemini\ncodex\n' > "$FIX/gcfg"
 setpool 'gemini\ncodex\n'
 out=$(bash "$RUNNER" --pool --lead claude); setpool 'codex\nclaude\nagy\ncursor\nopencode\n'
 check "a 'gemini' config line hits the generic unknown-CLI-name handling (Gemini CLI support removed in v2.177.0)" "printf '%s' \"\$out\" | grep -qE 'gemini +skipped +-  *unknown CLI name'"
@@ -716,6 +783,7 @@ release_slow
 cd "$REPO"
 fi
 if section "cross-family: provenance / oversized diff"; then
+restorepool   # the base pool, never the one-member pool a section before it in the same group left
 check "review preamble keeps the Scope list and VERDICT line and asks for no label" "grep -q 'a Scope list' '$RUNNER' && grep -q 'VERDICT: APPROVED' '$RUNNER' && ! grep -qE 'TRACED|SUSPECTED|INTRODUCED|EXPOSED|ADJACENT' '$RUNNER'"
 SZ="$FIX/size"; mkdir -p "$SZ/.rolepod"; printf 'brief\n' > "$SZ/brief.md"
 ( cd "$SZ" && git init -q . && git config user.email t@t && git config user.name t && printf 'a\n' > f.txt && git add f.txt && git commit -qm init )
@@ -1004,6 +1072,10 @@ bash "$RUNNER" --collect "$jpoll" --timeout 30 >/dev/null 2>&1
 restorepool
 fi
 
+if [ -n "${XFR_GROUP:-}" ]; then   # a parallel child reports its counts to the parent and stops
+  printf '%s %s %s\n' "$fail" "$RAN_SECTIONS" "$TOTAL_SECTIONS" > "$XFR_OUT/g-$XFR_GROUP.n"
+  exit 0
+fi
 echo "  · $RAN_SECTIONS of $TOTAL_SECTIONS sections ran"
 if [ -n "${ROLEPOD_CASE:-}" ] && [ "$RAN_SECTIONS" -eq 0 ]; then
   echo "  ✗ ROLEPOD_CASE='$ROLEPOD_CASE' matched no section banner"
