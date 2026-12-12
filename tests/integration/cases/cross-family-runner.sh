@@ -226,6 +226,8 @@ mk_stub cursor-agent cursor
 export PATH="$BIN:/usr/bin:/bin"
 export ROLEPOD_XFAM_POLL=0.1   # poll steps 1 s / 2 s → 0.1 s; the "poll interval" section proves the defaults with it unset
 unset ROLEPOD_LEAD_CLI CLAUDECODE CLAUDE_PLUGIN_ROOT CODEX_SANDBOX CODEX_THREAD_ID CODEX_SANDBOX_NETWORK_DISABLED ANTIGRAVITY_CLI AGY_CLI CURSOR_AGENT OPENCODE OPENCODE_SESSION_ID
+# The surface comes from these; a cloud host would turn every section into the cloud path.
+unset CLAUDE_CODE_REMOTE ROLEPOD_SURFACE ROLEPOD_SESSION_SURFACE
 
 # Sandbox repo (git root = evidence root). .rolepod/evidence is created here,
 # unconditionally, so a section run alone under ROLEPOD_CASE can `: >` a log
@@ -1123,6 +1125,36 @@ collect_run 0.1
 check "ROLEPOD_XFAM_POLL=0.1 → --collect polls every 0.1 s, never 2 s; exit 6" "[ $POLL_RC -eq 6 ] && grep -qx 0.1 '$FIX/sleep.log' && ! grep -qx 2 '$FIX/sleep.log'"
 release_slow
 bash "$RUNNER" --collect "$jpoll" --timeout 30 >/dev/null 2>&1
+restorepool
+fi
+
+if section "cross-family: cloud surface (unavailable, not off)"; then
+setpool 'codex\nclaude\nagy\ncursor\nopencode\n'
+: > "$LOG"; mkdir -p .rolepod/evidence; : > .rolepod/evidence/phase-log.jsonl
+rc=0; out=$(CLAUDE_CODE_REMOTE=true bash "$RUNNER" --kind review --brief brief.md --lead claude 2>&1) || rc=$?
+check "CLAUDE_CODE_REMOTE=true, pool ON → exit 5 ROLEPOD-XFAM unavailable, no CLI called, nothing logged" \
+  "[ $rc -eq 5 ] && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM unavailable' && [ ! -s '$LOG' ] && [ ! -s .rolepod/evidence/phase-log.jsonl ]"
+check "…names it a surface limit and the fallback, never the user's choice or a pool to enable" \
+  "printf '%s' \"\$out\" | grep -q 'not the user.s choice' && printf '%s' \"\$out\" | grep -q 'NOT RUN — cloud surface' && ! printf '%s' \"\$out\" | grep -qE 'opt-in|enable:|--setup'"
+rc=0; out=$(ROLEPOD_SESSION_SURFACE=cloud bash "$RUNNER" --kind consult --brief brief.md --lead claude 2>&1) || rc=$?
+check "ROLEPOD_SESSION_SURFACE=cloud (a hook or brief) → exit 5 unavailable for consult too" "[ $rc -eq 5 ] && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM unavailable' && [ ! -s '$LOG' ]"
+rc=0; out=$(ROLEPOD_SURFACE=cloud bash "$RUNNER" --kind review --brief brief.md --lead claude 2>&1) || rc=$?
+check "ROLEPOD_SURFACE=cloud → exit 5 unavailable" "[ $rc -eq 5 ] && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM unavailable'"
+rc=0; out=$(CLAUDE_CODE_REMOTE=true ROLEPOD_SESSION_SURFACE=local bash "$RUNNER" --pool-names --lead claude 2>&1) || rc=$?
+check "ROLEPOD_SESSION_SURFACE=local beats CLAUDE_CODE_REMOTE (the session's stored surface wins)" "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -qw codex"
+out=$(CLAUDE_CODE_REMOTE=true bash "$RUNNER" --pool --lead claude 2>&1)
+check "--pool on cloud says surface: cloud + unavailable, no enable hint, no candidates" "printf '%s' \"\$out\" | grep -q 'surface: cloud' && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM unavailable' && ! printf '%s' \"\$out\" | grep -qE 'enable:|candidates'"
+rc=0; CLAUDE_CODE_REMOTE=true bash "$RUNNER" --probe --lead claude >/dev/null 2>&1 || rc=$?
+check "--probe on cloud → exit 5 without calling anyone" "[ $rc -eq 5 ] && [ ! -s '$LOG' ]"
+names=$(CLAUDE_CODE_REMOTE=true bash "$RUNNER" --pool-names --lead claude 2>/dev/null | tr -d '\n')
+check "--pool-names on cloud prints nothing (no usable member)" "[ -z \"$names\" ]"
+cp "$HOME/.rolepod/config.json" "$FIX/cfg-before-cloud-setup"
+rc=0; out=$(CLAUDE_CODE_REMOTE=true bash "$RUNNER" --setup review="agy codex" --lead claude 2>&1) || rc=$?
+check "--setup on cloud writes nothing (exit 5, config byte-identical, no backup)" "[ $rc -eq 5 ] && cmp -s '$FIX/cfg-before-cloud-setup' '$HOME/.rolepod/config.json' && ! ls '$HOME/.rolepod/'config.json.bak-* >/dev/null 2>&1 && printf '%s' \"\$out\" | grep -q 'ROLEPOD-XFAM unavailable'"
+mkdir -p .rolepod; printf '{"surface":"local"}' > .rolepod/config.json
+names=$(CLAUDE_CODE_REMOTE=true bash "$RUNNER" --pool-names --lead claude 2>/dev/null | tr '\n' ' ')
+check "project config surface=local on a remote host → the pool runs as on a local machine" "printf '%s' \"$names\" | grep -qw codex"
+rm -f .rolepod/config.json
 restorepool
 fi
 

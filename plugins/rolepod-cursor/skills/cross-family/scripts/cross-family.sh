@@ -97,7 +97,7 @@
 #   cross-family.sh --setup [review="<order>"]            # guided pool setup on request; no value = the question + candidates
 #   cross-family.sh --probe [--lead <cli>]                # live "reply OK" per member
 #   cross-family.sh --candidates                          # every installed CLI, the Lead's own included (opt-in question)
-# Exit: 0 ok · 2 usage · 3 every member failed · 4 configured pool empty · 5 off · 6 job still running · 7 partial slice refused · 8 a job is live
+# Exit: 0 ok · 2 usage · 3 every member failed · 4 configured pool empty · 5 off, or cloud surface (unavailable) · 6 job still running · 7 partial slice refused · 8 a job is live
 set -uo pipefail
 
 KIND=""; BRIEF=""; LEAD="${ROLEPOD_LEAD_CLI:-}"; ALL=0; FLAG_TIMEOUT="${ROLEPOD_XFAM_TIMEOUT:-}"
@@ -329,6 +329,31 @@ opencode_agent_note() {
   case "$OC_FORM" in xfam) printf 'agent=rolepod-xfam (read-only)' ;; *) printf 'agent=plan (fallback: %s)' "${OC_FORM#plan:}" ;; esac
 }
 
+# The reader sits beside this script in every rendered tree; only the source layout (core/skills/cross-family/scripts)
+# may fall back to its own hooks/lib — never a path inside the repo under review.
+_rdr=""; _rdd="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+if [ -f "$_rdd/rolepod_config.py" ]; then _rdr="$_rdd/rolepod_config.py"
+else case "$_rdd" in */core/skills/cross-family/scripts) [ -f "$_rdd/../../../../hooks/lib/rolepod_config.py" ] && _rdr="$_rdd/../../../../hooks/lib/rolepod_config.py" ;; esac; fi
+
+# ── Surface: cloud = a hosted session with one CLI on the host. Cross-family is
+# UNAVAILABLE there (not switched off by the user): no member runs, --setup writes
+# nothing, --pool and the run path never offer a pool. ROLEPOD_SESSION_SURFACE
+# (hooks, briefs) wins; else surface.sh beside this script resolves it the way
+# SessionStart does (ROLEPOD_SURFACE, config `surface`, CLAUDE_CODE_REMOTE=true).
+XFAM_SURFACE=local
+case "${ROLEPOD_SESSION_SURFACE:-}" in
+  local|cloud|off) XFAM_SURFACE=$ROLEPOD_SESSION_SURFACE ;;
+  *)
+    _sfl="$_rdd/surface.sh"
+    [ -f "$_sfl" ] || case "$_rdd" in */core/skills/cross-family/scripts) _sfl="$_rdd/../../../../hooks/lib/surface.sh" ;; esac
+    if [ -f "$_sfl" ]; then
+      . "$_sfl"
+      rolepod_surface_resolve "$([ -n "$_rdr" ] && python3 -I "$_rdr" mode 2>/dev/null)" 2>/dev/null
+      XFAM_SURFACE=$ROLEPOD_RESOLVED_SURFACE
+    fi ;;
+esac
+XFAM_CLOUD_MSG="ROLEPOD-XFAM unavailable — the cloud surface has one CLI on the host, so cross-family cannot run here (a surface limit, not the user's choice; no pool to set up). Use the Lead's own path (internal strong reviewer / vertical consult); record NOT RUN — cloud surface. For another CLI's opinion, run it from a local session."
+
 # ── Candidates (EVERY installed CLI, the Lead's own included) — the opt-in question.
 # The file is Lead-independent: list them all once; whichever CLI is the Lead is
 # skipped at run time, so switching Lead never means editing the pool.
@@ -340,6 +365,7 @@ for cli in $ALL_CLIS; do
 done
 if [ "$MODE" = "candidates" ]; then printf '%s\n' $CANDIDATES; exit 0; fi
 if [ "$MODE" = "setup" ]; then   # ── guided setup, ON REQUEST only (nothing ever asks unprompted; a one-CLI machine has nothing to set) ──
+  if [ "$XFAM_SURFACE" = cloud ]; then echo "$XFAM_CLOUD_MSG"; exit 5; fi   # writes nothing on cloud
   # `--setup` writes the machine-wide pool setting only; no repo file overrides it.
   _inst=""; for _cn in $CANDIDATES; do _inst="$_inst${_inst:+ }${_cn%%(*}"; done
   _n=$(printf '%s' "$_inst" | wc -w | tr -d ' ')
@@ -428,11 +454,6 @@ fi
 # the CLI named just before them; any other key is ignored.
 CFG_SRC="no pool is set"; STATE="off"; POOL_TXT=""
 DEFAULT_LIST=""; KIND_LIST=""; ST_LIST=""
-# The reader sits beside this script in every rendered tree; only the source layout (core/skills/cross-family/scripts)
-# may fall back to its own hooks/lib — never a path inside the repo under review.
-_rdr=""; _rdd="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-if [ -f "$_rdd/rolepod_config.py" ]; then _rdr="$_rdd/rolepod_config.py"
-else case "$_rdd" in */core/skills/cross-family/scripts) [ -f "$_rdd/../../../../hooks/lib/rolepod_config.py" ] && _rdr="$_rdd/../../../../hooks/lib/rolepod_config.py" ;; esac; fi
 # --config is the detached child's own snapshot: honored only with --job and a path under this repo's jobs dir
 if [ -n "$CFG_FLAG" ]; then
   # exactly <job dir>/cross-family of the --job given, under the jobs dir (resolved paths: /var vs /private/var)
@@ -533,6 +554,7 @@ $cli  usable  $fam  $note"
 fi
 
 print_pool() {
+  if [ "$XFAM_SURFACE" = cloud ]; then echo "cross-family pool — lead=$LEAD · surface: cloud"; echo "  → $XFAM_CLOUD_MSG"; return 0; fi
   echo "cross-family pool — lead=$LEAD ($LEAD_FAMILY)${KIND:+ · kind=$KIND}${KIND_LIST:+ (per-kind order)} · config: $CFG_SRC"
   printf '%s\n' "$POOL_ROWS" | sed '/^$/d' | awk '{printf "  %-9s %-8s %-10s", $1, $2, $3; $1=$2=$3=""; sub(/^ +/, ""); print $0}'
   if [ -n "$USABLE" ]; then echo "  → usable, in order: $USABLE"
@@ -550,7 +572,7 @@ case "$MODE" in
   # print branches only — never process-wide (SIG_IGN would be inherited
   # across exec by every member CLI in run_to and by the detached child).
   pool) trap '' PIPE; print_pool; exit 0 ;;
-  pool-names) trap '' PIPE; [ -n "$USABLE" ] && printf '%s\n' $USABLE; exit 0 ;;
+  pool-names) trap '' PIPE; [ "$XFAM_SURFACE" = cloud ] && exit 0; [ -n "$USABLE" ] && printf '%s\n' $USABLE; exit 0 ;;
 esac
 
 # ── Invocation (read-only, default model, clean room) ──────────────────
@@ -639,6 +661,7 @@ jesc() { # JSON string body (no surrounding quotes) — control chars escaped to
 # ── Probe ──────────────────────────────────────────────────────────────
 if [ "$MODE" = "probe" ]; then
   print_pool
+  [ "$XFAM_SURFACE" = cloud ] && exit 5
   [ "$STATE" = "on" ] || exit 5
   [ -n "$USABLE" ] || exit 4
   TMPP=$(mktemp -d "${TMPDIR:-/tmp}/rolepod-xfam.XXXXXX")
@@ -716,6 +739,7 @@ if [ "$KIND" = "review" ] && [ -z "$JOB_DIR" ] && [ -d "$JOBS" ]; then
     exit 8
   done
 fi
+if [ "$XFAM_SURFACE" = cloud ]; then echo "$XFAM_CLOUD_MSG"; exit 5; fi
 if [ "$STATE" != "on" ]; then
   print_pool >&2
   echo "ROLEPOD-XFAM off — cross-family is opt-in and not enabled (lead=$LEAD; $CFG_SRC). Use the Lead's own path (internal strong reviewer / vertical consult). Candidates: ${CANDIDATES:-none}; $ENABLE_HINT"

@@ -123,16 +123,17 @@ note	owner	skills/debug-issue/references/flake-triage.md	1210	a longer timeout i
 note	lead	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
 note	owner	skills/implement-plan/references/writing.md	3037	one job per dev document; cut the generic sentence
 note	owner	skills/simplify-code/SKILL.md	8191	rule-guarding comment and wide state rows
-note	lead	skills/convening-code-review/SKILL.md	12430	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule
+note	lead	skills/convening-code-review/SKILL.md	12458	team-host peer reviewer dispatch bullet; no review to a thread of the writer's agent; workflow.review = pr rule; cloud surface NOT RUN record
 note	lead	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
 note	lead	skills/using-rolepod/SKILL.md	9343	team-host peer agent first in the dispatch fallback; host thread; workflow.review = pr clause
 note	lead	skills/using-rolepod/references/model-tiers.md	9448	team-host peer agent first in the portable role dispatch; host thread
 note	lead	standing	19238	using-rolepod team-host fallback; host thread; workflow.review = pr clause
 note	owner	code-writer-own	25446	lint and typecheck before tests; getter / setter evidence-after; one integration test per seam; implement-plan own-branch commit rule; workflow.review = pr clause; ten test-writing rules with exceptions in test-quality
 note	owner	skills/implement-plan/SKILL.md	9720	lint and typecheck before the tests; getter / setter evidence-after;sub-agent ban vs a session on its own branch; workflow.review = pr clause
-note	review-round	lite-r4-round1	52624	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; test-writing rules
-note	review-round	standard-r4-round1	80774	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact; test-writing rules
+note	review-round	lite-r4-round1	52652	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; test-writing rules; cloud surface NOT RUN record
+note	review-round	standard-r4-round1	80802	convening-code-review team-host peer reviewer bullet; thread review rule; workflow.review = pr rule; review-code unseen readers; adversarial safety fact; test-writing rules; cloud surface NOT RUN record
 note	lead	skills/coordinating-parallel-tracks/SKILL.md	9128	host thread worktree and plan-file rule
 note	lead	skills/finish-work/SKILL.md	14477	workflow.review = pr rule, menu clause and the review-now offer
 note	lead	skills/orchestrating-plans/SKILL.md	10774	workflow.review = pr: no track-end or final branch round
 note	lead	skills/using-rolepod/references/session-mode.md	1493	how to set workflow.review
+note	lead	skills/cross-family/SKILL.md	9212	cloud surface: cross-family unavailable, not off; no setup offer

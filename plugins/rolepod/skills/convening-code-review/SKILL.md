@@ -63,7 +63,7 @@ Done when: every report complete at its path.
 ### 4. Take the reports
 
 - Aggregate and deduplicate only once every report is in; the receipt's `## Reviews` lists each path; never re-walk a traced report. A bare `APPROVED`, or a clean verdict whose Scope skips a changed file or whose Read names no files, behaviors or trace paths, is PARTIAL: the round stays open.
-- Full R4: write the Cross-model adversarial pass line into the receipt's `## Reviews`: `ran on <cli>` · `NOT RUN — cross-family off (opt-in)` · `NOT RUN — wide-effort session` · `NOT RUN — <reason>` (the internal strong pass ran) · `vertical — same CLI, <reason>`.
+- Full R4: write the Cross-model adversarial pass line into the receipt's `## Reviews`: `ran on <cli>` · `NOT RUN — cross-family off (opt-in)` · `NOT RUN — cloud surface` · `NOT RUN — wide-effort session` · `NOT RUN — <reason>` (the internal strong pass ran) · `vertical — same CLI, <reason>`.
 
 Evidence log: append the line to `<git-root>/.rolepod/evidence/phase-log.jsonl` chained onto the next command you run anyway (`<cmd> && printf '…' >> phase-log.jsonl`), never as a standalone turn; skip silently outside a git repo.
 Review line: `{"ts":"<iso8601>","phase":"review","verdict":"<APPROVED|APPROVED-WITH-NITS|REJECTED>","blockers":<n>}`.
