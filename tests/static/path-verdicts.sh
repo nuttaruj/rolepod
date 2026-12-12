@@ -52,7 +52,7 @@ commit_high_risk() {  # $1 = repo-relative path, $2 = slot -> 1 / 0
   out=$(cd "$g" && printf '%s' "$GATE_INPUT" | env -u CLAUDE_PLUGIN_ROOT -u ROLEPOD_LEAD_CLI HOME="$R/home$2" ROLEPOD_SESSION_MODE=full ROLEPOD_SESSION_SOURCE=global ROLEPOD_SESSION_CLI=claude bash "$GATE" 2>/dev/null)
   git -C "$g" rm -q -f --cached -- "$1"
   rm -f "$g/$1"
-  case "$out" in *'HIGH-RISK path'*) echo 1 ;; *) echo 0 ;; esac
+  case "$out" in *"HIGH-RISK path: $1"*) echo 1 ;; *) echo 0 ;; esac
 }
 
 PLANDIR="$(mktemp -d "${TMPDIR:-/tmp}/rolepod-pv-plan.XXXXXX")"
@@ -156,8 +156,11 @@ for ((s = 0; s < SLOTS; s++)); do
       echo "$(commit_high_risk "$p" "$s") $(planlint_r4 "$p" "$s")" > "$R/v.$i"
     done <<< "$ROWS"
   ) &
+  WPIDS[s]=$!
 done
-wait
+for ((s = 0; s < SLOTS; s++)); do
+  wait "${WPIDS[s]}" || bad "worker $s exited $?"
+done
 
 n=0
 while IFS='|' read -r path exp_kind exp_commit exp_banner exp_planlint; do
@@ -165,7 +168,12 @@ while IFS='|' read -r path exp_kind exp_commit exp_banner exp_planlint; do
   n=$((n + 1))
 
   ss_kind=$(printf '%s\n' "$SS_OUT" | awk -F'|' -v p="$path" '$1==p{print $2; exit}')
-  read -r commit planlint < "$R/v.$n"
+  commit=""; planlint=""
+  [ -f "$R/v.$n" ] && read -r commit planlint < "$R/v.$n"
+  if [ -z "$commit" ] || [ -z "$planlint" ]; then
+    bad "row $n ($path): no verdict"
+    continue
+  fi
 
   ok=1
   [ "$ss_kind" = "$exp_kind" ] || { ok=0; echo "      session_state: $path -> $ss_kind (want $exp_kind)"; }
