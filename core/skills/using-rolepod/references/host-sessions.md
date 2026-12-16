@@ -48,6 +48,6 @@ Rules: <project rules that bind this work: branch, merge, release, language>
 ## Finish
 
 - Merge, release and deploy follow the project's rules, never a default. No rule → ask once; never merge on your own.
-- A repo on GitHub → a pull request (draft unless the rules say otherwise).
+- A repo on GitHub → a pull request, a draft until its reviews are clean, then ready (`finish-work` step 2 CI lanes, **Review before CI**), unless the rules say otherwise. A push only to save work mid-review goes to the draft.
 - No GitHub, or no access → commit and push the branch (or keep it local when there is no remote) and report the branch and head commit; that is the finish.
 - Deliver before the turn ends: the result, its link or path, and what waits on the user. Unpushed work is lost work.

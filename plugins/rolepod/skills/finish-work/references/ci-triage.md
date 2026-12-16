@@ -12,6 +12,21 @@ The repo's required checks (branch protection, CI config) decide what is require
 
 The lanes a pull request waits on (Phase 1 plus any triggered Phase 2) finish within 10 minutes in total. Over it → run the suite in parallel or cut tests that cover the same rule twice; never drop a required lane to fit, and fix a slow test at its cause.
 
+## CI on drafts
+
+rolepod keeps a pull request a draft until its review is clean, then marks it ready. That saves CI only when the repo's workflow skips drafts and starts on `ready_for_review`, which `pull_request` does not include by default. Offer the user this shape; never edit their workflow unasked:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+jobs:
+  test:
+    if: github.event.pull_request.draft == false
+```
+
+A repo whose CI starts only on `ready_for_review` does not re-run on a later push to a ready PR: before merge, a head with no CI run goes back to draft and ready again (`SKILL.md` CI lanes).
+
 ## Triage a red lane
 
 A red required lane blocks the merge. Before re-running or escalating,
